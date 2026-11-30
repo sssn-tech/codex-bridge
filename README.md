@@ -19,12 +19,23 @@
 4. **Codex Hooks 回调。** `Stop` / `PostToolUse` / `PermissionRequest` 事件唤醒顶层 Agent，不需要轮询。
 5. **顶层 Agent 用人话汇报。** Codex 的黑话（动图中用琥珀色高亮）留在幕后；汇报里附带 `codex://threads/<id>` 链接，可以直接跳到完整轨迹。
 
+### 适合谁？
+
+如果你**不想直接和 Codex 打交道，但很欣赏 Codex 的代码实现能力**，`codex-bridge` 就是为你准备的。
+
+诚然，直接用 Gemini CLI 或 Claude Code 也能调用 Codex（通常是跑一条 `codex exec` 命令），但那种做法基本把 Codex 当成了**随用随弃的一次性黑盒工具**：
+- 执行过程中的 session 对开发者完全不可见（不会出现在 Codex Desktop 里，只能干等最后一段文本）；
+- 会话无法统一管理、很难回溯和续聊（Gemini 和 Claude Code 也不会专门替你长期记忆这些 Codex 会话）。
+
+`codex-bridge` 把 Codex 升级为**可实时围观、可审批、可追溯、可随时接管**的常驻子 Agent。
+
 ### 项目亮点
 
 | | |
 | :--- | :--- |
 | 👀 **实时可见** | Codex 在 **Codex Desktop** 里运行，而不是藏起来的 `codex exec` 任务。执行过程中完整轨迹都看得见，没有写锁冲突。 |
 | 🔁 **Hook 驱动的协作** | MCP 向下派发任务，Codex Hooks 向上推送事件。顶层 Agent 和 Codex 靠事件协作，你在 Desktop 里手动接着跑的线程也能回传。 |
+| 🧭 **Plan Mode 与顶层 Agent 审批** | 支持原生 Plan Mode（`collaboration_mode="plan"` / `approved_plan`）先规划再实施，并支持**顶层 Agent 审批**（`leader_approval=true`），无论是 `desktop_live`（同步 `PermissionRequest` Hook）还是 `headless_rpc`，高危命令与文件修改都可先交由顶层 Agent 审阅放行。 |
 | 🧠 **各司其职** | Codex 执行力很强，但**对提示词敏感**，回复也满是黑话。顶层 Agent 负责理清需求、写 Spec，再**把结果翻译成人话**。 |
 
 ---

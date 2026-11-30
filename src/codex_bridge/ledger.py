@@ -85,6 +85,12 @@ class BridgeLedger:
                 """
             )
 
+            # Serialize migration across processes, including simultaneous Hook startup.
+            con.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in con.execute("PRAGMA table_info(callbacks)")}
+            if "decision" not in columns:
+                con.execute("ALTER TABLE callbacks ADD COLUMN decision TEXT")
+
     def create_run(
         self,
         thread_id: str,
@@ -317,15 +323,27 @@ class BridgeLedger:
             )
         return cid
 
-    def resolve_callback(self, callback_id: str, reply_text: str) -> Optional[Dict[str, Any]]:
+    def resolve_callback(self, callback_id: str, reply_text: str, decision: Optional[str] = None) -> Optional[Dict[str, Any]]:
         now = time.time()
         with self._lock, self._connect() as con:
             con.execute(
-                "UPDATE callbacks SET status='resolved', reply_text=?, resolved_at=? WHERE callback_id=?",
-                (reply_text, now, callback_id),
+                "UPDATE callbacks SET status='resolved', reply_text=?, decision=?, resolved_at=? WHERE callback_id=? AND status='pending'",
+                (reply_text, decision, now, callback_id),
             )
             row = con.execute("SELECT * FROM callbacks WHERE callback_id=?", (callback_id,)).fetchone()
             return self._row_to_cb(row) if row else None
+
+    def get_callback(self, callback_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock, self._connect() as con:
+            row = con.execute("SELECT * FROM callbacks WHERE callback_id=?", (callback_id,)).fetchone()
+            return self._row_to_cb(row) if row else None
+
+    def expire_callback(self, callback_id: str) -> None:
+        with self._lock, self._connect() as con:
+            con.execute(
+                "UPDATE callbacks SET status='expired', resolved_at=? WHERE callback_id=? AND status='pending'",
+                (time.time(), callback_id),
+            )
 
     def list_callbacks(self, status: Optional[str] = "pending", limit: int = 20) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as con:

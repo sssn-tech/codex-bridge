@@ -90,6 +90,7 @@ def parse_rollout_summary(
     """Parse a Codex rollout JSONL file into a clean, Leader-friendly trajectory summary."""
     turns: List[Dict[str, Any]] = []
     turns_by_id: Dict[str, Dict[str, Any]] = {}
+    latest_plan: Optional[str] = None
     last_agent_message: Optional[str] = None
     last_token_usage: Optional[Dict[str, Any]] = None
     last_settings: Optional[Dict[str, Any]] = None
@@ -97,6 +98,7 @@ def parse_rollout_summary(
     if not rollout_path or not os.path.exists(rollout_path):
         return {
             "exists": False,
+            "plan": None,
             "turns": [],
             "final_message": None,
             "token_usage": None,
@@ -133,6 +135,20 @@ def parse_rollout_summary(
             p = obj.get("payload")
             if not isinstance(p, dict):
                 continue
+
+            item = p.get("item") or p
+            if isinstance(item, dict) and (
+                item.get("type") in ("Plan", "plan", "turn_plan", "plan_update")
+                or ev_type in ("turn_plan", "plan_update")
+            ):
+                value = item.get("text") or item.get("markdown") or item.get("plan") or item.get("content")
+                if isinstance(value, list):
+                    value = "\n".join(
+                        v if isinstance(v, str) else str(v.get("text") or v.get("step") or "")
+                        for v in value if isinstance(v, (str, dict))
+                    )
+                if isinstance(value, str) and value:
+                    latest_plan = value
 
             if ev_type == "token_usage_record":
                 last_token_usage = p.get("thread_token_usage") or p.get("usage")
@@ -202,6 +218,7 @@ def parse_rollout_summary(
     trimmed_turns = turns[-max_turns:] if max_turns > 0 else turns
     return {
         "exists": True,
+        "plan": latest_plan,
         "turns_count": len(turns),
         "turns": trimmed_turns,
         "final_message": last_agent_message,
@@ -218,6 +235,7 @@ def tail_rollout_for_completion(
     on_event: Optional[Callable[[Dict[str, Any]], None]] = None,
     stop_flag: Optional[Callable[[], bool]] = None,
     ignore_aborted_before_started: bool = True,
+    on_poll: Optional[Callable[[], None]] = None,
 ) -> Tuple[str, Dict[str, Any], int]:
     """
     Tail a rollout JSONL file from `start_offset` until `task_complete` or `turn_aborted`.
@@ -228,6 +246,8 @@ def tail_rollout_for_completion(
     saw_start = False
 
     while time.time() < deadline:
+        if on_poll:
+            on_poll()
         if stop_flag and stop_flag():
             return "cancelled", {"reason": "cancelled"}, pos
 

@@ -134,7 +134,7 @@ def build_codex_hooks_config() -> Dict[str, Any]:
                         {
                             "type": "command",
                             "command": f"{cmd} PermissionRequest",
-                            "timeout": 10,
+                            "timeout": 120,
                             "statusMessage": "Reporting Codex permission request to codex-bridge",
                         }
                     ],

@@ -33,3 +33,19 @@ codex-bridge threads --cwd /path/to/project
 codex-bridge projects list
 codex-bridge events --ack
 ```
+
+## Plan Mode and Leader Approval
+
+Use `codex_run(..., collaboration_mode="plan")` to plan; results expose the latest
+`plan` text. Start implementation with `approved_plan="<approved Markdown>"` and
+`collaboration_mode="default"`, or switch an existing thread with
+`codex_send(..., collaboration_mode="default")` (auto mode selects `headless_rpc`).
+CLI: `run --plan`, `run --approved-plan <text-or-file>`, and
+`send --collaboration-mode default`.
+
+Set `leader_approval=True` on `codex_run` or `codex_send` in **either**
+`desktop_live` or `headless_rpc` (CLI: `--leader-approval`). This changes an unset
+or `never` approval policy to `on-request` and forces reviewer `user`.
+On `waiting_for_leader`, inspect `pending_callbacks`, then use
+`codex_reply_callback(callback_id=..., answer=..., decision="accept")`.
+Decisions: `accept`, `acceptForSession`, `decline`, `cancel`.

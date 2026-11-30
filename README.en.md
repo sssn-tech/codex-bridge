@@ -19,12 +19,23 @@
 4. **Codex Hooks call back.** `Stop` / `PostToolUse` / `PermissionRequest` wake the Leader; it doesn't poll.
 5. **The Leader reports in human language.** Codex's terse jargon (highlighted in amber in the demo) stays behind the scenes, and the report includes a `codex://threads/<id>` link to the full trajectory.
 
+### Who is this for?
+
+`codex-bridge` is built for developers who **prefer not to talk to Codex directly, yet love Codex's raw coding rigor**.
+
+Sure, Gemini or Claude Code can already shell out to Codex directly (usually via `codex exec`), but that reduces Codex to a **disposable, fire-and-forget black-box tool**:
+- Sessions stay invisible to the developer (they never show up in Codex Desktop, so you can't watch, audit, or step in live);
+- Threads are painful to organize, resume, or trace later (neither Gemini nor Claude Code maintains dedicated memory of your Codex sessions).
+
+`codex-bridge` turns Codex into a **live-observable, approvable, traceable sub-agent** you can inspect or take over in Codex Desktop at any moment.
+
 ### Highlights
 
 | | |
 | :--- | :--- |
 | 👀 **Live & observable** | Codex runs in **Codex Desktop**, not hidden `codex exec` jobs. The whole trajectory is visible while it runs, with no writer-lock conflicts. |
 | 🔁 **Hook-powered collaboration** | MCP sends work down and Codex Hooks send events up. The Leader and Codex coordinate through events, including threads you continue by hand in Desktop. |
+| 🧭 **Plan Mode & Leader Approval** | Native Plan Mode (`collaboration_mode="plan"` / `approved_plan`) for plan-then-implement flows, plus **Top-Level Agent Approval** (`leader_approval=true`) in both `desktop_live` (via synchronous `PermissionRequest` Hook) and `headless_rpc` so the Leader can review and approve/deny escalations before Codex executes them. |
 | 🧠 **Each agent does what it's good at** | Codex is an excellent executor, but it's **prompt-sensitive** and replies in terse jargon. The Leader owns requirements, writes the spec, and **translates the results for humans**. |
 
 ---

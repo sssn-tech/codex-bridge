@@ -49,6 +49,9 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "collaboration_mode": {"type": "string", "enum": ["plan", "default"]},
+                "leader_approval": {"type": "boolean", "default": False, "description": "Route approvals to the Leader in either execution mode."},
+                "approved_plan": {"type": "string", "description": "Approved plan Markdown to prepare before execution."},
                 "cwd": {"type": "string", "description": "Absolute path to the working project directory."},
                 "prompt": {"type": "string", "description": "Task instructions for Codex Executor."},
                 "mode": {
@@ -130,6 +133,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
         "inputSchema": {
             "type": "object",
             "properties": {
+                "collaboration_mode": {"type": "string", "enum": ["plan", "default"]},
+                "leader_approval": {"type": "boolean", "default": False, "description": "Route approvals to the Leader in either execution mode."},
                 "thread_id": {"type": "string", "description": "Existing Codex thread UUID."},
                 "prompt": {"type": "string", "description": "Follow-up prompt for Codex."},
                 "mode": {"type": "string", "enum": ["auto", "desktop_live", "headless_rpc"], "default": "auto"},
@@ -307,7 +312,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
                 "callback_id": {"type": "string"},
                 "answer": {"type": "string", "description": "Leader's decision/answer to return to Codex."},
                 "success": {"type": "boolean", "default": True},
-                "decision": {"type": "string", "description": "Optional explicit approval decision (e.g. 'accept' or 'decline')."},
+                "decision": {"type": "string", "enum": ["accept", "acceptForSession", "decline", "cancel"], "description": "Optional explicit approval decision (e.g. 'accept' or 'decline')."},
                 "wait": {"type": "boolean", "default": True, "description": "Wait for the resumed turn to finish or ask again."},
                 "timeout_seconds": {"type": "number", "default": 180},
             },
@@ -333,6 +338,9 @@ class MCPServer:
                 cwd=args["cwd"],
                 prompt=args.get("prompt"),
                 mode=args.get("mode", "desktop_live"),
+                collaboration_mode=args.get("collaboration_mode"),
+                approved_plan=args.get("approved_plan"),
+                leader_approval=bool(args.get("leader_approval", False)),
                 model=args.get("model"),
                 effort=args.get("effort"),
                 sandbox=args.get("sandbox", "workspace-write"),
@@ -355,6 +363,8 @@ class MCPServer:
                 thread_id=args["thread_id"],
                 prompt=args["prompt"],
                 mode=args.get("mode", "auto"),
+                collaboration_mode=args.get("collaboration_mode"),
+                leader_approval=bool(args.get("leader_approval", False)),
                 model=args.get("model"),
                 effort=args.get("effort"),
                 sandbox=args.get("sandbox"),

@@ -53,6 +53,24 @@ ASK_LEADER_DYNAMIC_TOOL = {
 }
 
 
+def _build_collaboration_mode(
+    mode_kind: str, model: Optional[str], effort: Optional[str],
+    developer_instructions: Optional[str] = None,
+) -> Dict[str, Any]:
+    if mode_kind not in ("plan", "default"):
+        raise ValueError("collaboration_mode must be 'plan' or 'default'")
+    return {"mode": mode_kind, "settings": {
+        "model": model or "gpt-6.2-sol", "reasoning_effort": effort,
+        "developer_instructions": developer_instructions,
+    }}
+
+
+def _permissions_approval_response(params: Dict[str, Any], decision: Optional[str], success: bool = True) -> Dict[str, Any]:
+    accepted = decision in ("accept", "acceptForSession") or (decision is None and success)
+    return {"permissions": (params.get("permissions") or {}) if accepted else {},
+            "scope": "session" if accepted and decision == "acceptForSession" else "turn"}
+
+
 class _ActiveRun:
     def __init__(self, run_id: str, thread_id: str, mode: str):
         self.run_id = run_id
@@ -156,7 +174,16 @@ class CodexBridgeEngine:
         wait: bool = True,
         timeout_seconds: float = 300.0,
         developer_instructions: Optional[str] = None,
+        collaboration_mode: Optional[str] = None,
+        approved_plan: Optional[str] = None,
+        leader_approval: bool = False,
     ) -> Dict[str, Any]:
+        if collaboration_mode is not None:
+            _build_collaboration_mode(collaboration_mode, model, effort)
+        if leader_approval:
+            if approval_policy in (None, "never"):
+                approval_policy = "on-request"
+            approvals_reviewer = "user"
         cwd = str(os.path.abspath(os.path.expanduser(cwd)))
         if not os.path.isdir(cwd):
             raise ValueError(f"Working directory does not exist: {cwd}")
@@ -202,6 +229,9 @@ class CodexBridgeEngine:
         if mode == "desktop_live":
             return self._start_desktop_live(
                 thread_params=thread_params,
+                collaboration_mode=collaboration_mode,
+                approved_plan=approved_plan,
+                leader_approval=leader_approval,
                 cwd=cwd,
                 prompt=prompt,
                 goal=goal,
@@ -220,6 +250,9 @@ class CodexBridgeEngine:
         if mode == "headless_rpc":
             return self._start_headless_rpc(
                 thread_params=thread_params,
+                collaboration_mode=collaboration_mode,
+                approved_plan=approved_plan,
+                leader_approval=leader_approval,
                 cwd=cwd,
                 prompt=prompt,
                 goal=goal,
@@ -250,6 +283,9 @@ class CodexBridgeEngine:
     def _start_desktop_live(
         self,
         thread_params: Dict[str, Any],
+        collaboration_mode: Optional[str],
+        approved_plan: Optional[str],
+        leader_approval: bool,
         cwd: str,
         prompt: Optional[str],
         goal: Optional[str],
@@ -277,6 +313,13 @@ class CodexBridgeEngine:
             t_res = rpc.request("thread/start", thread_params, timeout=15.0)
             thread_obj = t_res["thread"]
             tid = thread_obj["id"]
+            if approved_plan is not None:
+                rpc.request("thread/prepareApprovedPlan", {"threadId": tid, "markdown": approved_plan}, timeout=10.0)
+            if collaboration_mode is not None:
+                rpc.request("thread/settings/update", {"threadId": tid, "collaborationMode":
+                    _build_collaboration_mode(collaboration_mode, model or thread_obj.get("model") or
+                        (read_thread_db_metadata(tid) or {}).get("model"), effort,
+                        thread_params.get("developerInstructions"))}, timeout=10.0)
             rollout_path = thread_obj.get("path")
             try:
                 rpc.request("thread/name/set", {"threadId": tid, "name": title}, timeout=10.0)
@@ -315,6 +358,7 @@ class CodexBridgeEngine:
             goal_objective=effective_goal,
             rollout_path=rollout_path,
             deep_link=deep_link,
+            meta={"leader_approval": leader_approval},
         )
 
         # Step 2: Queue prompt BEFORE opening Desktop (for non-goal runs, avoiding duplicate turns!)
@@ -376,10 +420,21 @@ class CodexBridgeEngine:
         start_offset: int,
         timeout_seconds: float,
     ) -> None:
+        def _poll_callbacks() -> None:
+            pending = any(c["run_id"] == active.run_id and c["tool_name"] == "PermissionRequest"
+                          for c in self.ledger.list_callbacks(status="pending", limit=-1))
+            if pending:
+                self.ledger.update_run(active.run_id, status="waiting_for_leader")
+                active.notify("waiting_for_leader")
+            elif active.status == "waiting_for_leader":
+                self.ledger.update_run(active.run_id, status="running")
+                active.notify("running")
+
         try:
             rp = rollout_path
             if not rp:
                 for _ in range(20):
+                    _poll_callbacks()
                     rp = find_rollout_path(active.thread_id)
                     if rp:
                         self.ledger.update_run(active.run_id, rollout_path=rp)
@@ -403,6 +458,7 @@ class CodexBridgeEngine:
                 start_offset=start_offset,
                 timeout=timeout_seconds,
                 on_event=_on_ev,
+                on_poll=_poll_callbacks,
                 stop_flag=active.stop_event.is_set,
                 ignore_aborted_before_started=True,
             )
@@ -434,6 +490,9 @@ class CodexBridgeEngine:
     def _start_headless_rpc(
         self,
         thread_params: Dict[str, Any],
+        collaboration_mode: Optional[str],
+        approved_plan: Optional[str],
+        leader_approval: bool,
         cwd: str,
         prompt: Optional[str],
         goal: Optional[str],
@@ -456,6 +515,8 @@ class CodexBridgeEngine:
             t_res = rpc.request("thread/start", thread_params, timeout=15.0)
             thread_obj = t_res["thread"]
             tid = thread_obj["id"]
+            if approved_plan is not None:
+                rpc.request("thread/prepareApprovedPlan", {"threadId": tid, "markdown": approved_plan}, timeout=10.0)
             rollout_path = thread_obj.get("path")
             try:
                 rpc.request("thread/name/set", {"threadId": tid, "name": title}, timeout=10.0)
@@ -481,6 +542,11 @@ class CodexBridgeEngine:
                     "threadId": tid,
                     "input": [{"type": "text", "text": prompt, "text_elements": []}],
                 }
+                if collaboration_mode is not None:
+                    turn_params["collaborationMode"] = _build_collaboration_mode(
+                        collaboration_mode, model or thread_obj.get("model") or
+                        (read_thread_db_metadata(tid) or {}).get("model"), effort,
+                        thread_params.get("developerInstructions"))
                 if effort:
                     turn_params["effort"] = effort
                 if output_schema is not None:
@@ -507,6 +573,7 @@ class CodexBridgeEngine:
             goal_objective=effective_goal,
             rollout_path=rollout_path,
             deep_link=deep_link,
+            meta={"leader_approval": leader_approval},
         )
 
         active = _ActiveRun(run_id=run_id, thread_id=tid, mode="headless_rpc")
@@ -644,12 +711,17 @@ class CodexBridgeEngine:
                             decision = holder.get("decision") or ("accept" if holder.get("success", True) else "decline")
                             if method == "item/tool/requestUserInput":
                                 rpc.reply(req_id, {"answers": holder.get("answers") or {"answer": {"answers": [holder.get("reply_text", "")]}}})
+                            elif method == "item/permissions/requestApproval":
+                                rpc.reply(req_id, _permissions_approval_response(
+                                    params, holder.get("decision"), holder.get("success", True)))
                             else:
                                 rpc.reply(req_id, {"decision": decision})
                             self.ledger.update_run(active.run_id, status="running")
                             active.notify("running")
                         else:
-                            rpc.reply(req_id, {"decision": "decline"})
+                            self.ledger.expire_callback(cb_id)
+                            rpc.reply(req_id, _permissions_approval_response(params, "decline")
+                                      if method == "item/permissions/requestApproval" else {"decision": "decline"})
                         continue
 
                 # ServerNotification
@@ -716,7 +788,15 @@ class CodexBridgeEngine:
         open_desktop: Optional[bool] = None,
         wait: bool = True,
         timeout_seconds: float = 300.0,
+        collaboration_mode: Optional[str] = None,
+        leader_approval: bool = False,
     ) -> Dict[str, Any]:
+        if collaboration_mode is not None:
+            _build_collaboration_mode(collaboration_mode, model, effort)
+        if leader_approval:
+            if approval_policy in (None, "never"):
+                approval_policy = "on-request"
+            approvals_reviewer = "user"
         prev = self.ledger.get_run(thread_id=thread_id)
         db_meta = read_thread_db_metadata(thread_id)
         if not prev and not db_meta:
@@ -726,7 +806,7 @@ class CodexBridgeEngine:
         rollout_path = (prev or {}).get("rollout_path") or (db_meta or {}).get("rollout_path") or find_rollout_path(thread_id)
 
         if mode == "auto":
-            if output_schema is not None or any(x is not None for x in (model, effort, sandbox, approval_policy, approvals_reviewer)):
+            if collaboration_mode is not None or output_schema is not None or any(x is not None for x in (model, effort, sandbox, approval_policy, approvals_reviewer)):
                 mode = "headless_rpc"
             else:
                 mode = (prev or {}).get("mode") or "desktop_live"
@@ -736,13 +816,6 @@ class CodexBridgeEngine:
 
         if mode == "desktop_live":
             start_offset = os.path.getsize(rollout_path) if (rollout_path and os.path.exists(rollout_path)) else 0
-            q_cmd = [find_codex_bin(), "queue", "--thread", thread_id, "--message", prompt]
-            q_res = subprocess.run(q_cmd, capture_output=True, text=True, timeout=15)
-            if q_res.returncode != 0:
-                raise RuntimeError(f"codex queue failed: {q_res.stderr.strip()}")
-            if open_desktop:
-                open_deep_link(thread_deep_link(thread_id))
-
             run_id = self.ledger.create_run(
                 thread_id=thread_id,
                 mode="desktop_live",
@@ -754,7 +827,26 @@ class CodexBridgeEngine:
                 effort=(prev or {}).get("effort") or (db_meta or {}).get("reasoning_effort"),
                 rollout_path=rollout_path,
                 deep_link=thread_deep_link(thread_id),
+                approval_policy=approval_policy or (prev or {}).get("approval_policy"),
+                approvals_reviewer=approvals_reviewer or (prev or {}).get("approvals_reviewer"),
+                meta={**(prev or {}).get("meta", {}), "leader_approval": leader_approval},
             )
+            if leader_approval or collaboration_mode is not None:
+                settings: Dict[str, Any] = {"threadId": thread_id}
+                if leader_approval:
+                    settings.update(approvalPolicy=approval_policy, approvalsReviewer="user")
+                if collaboration_mode is not None:
+                    settings["collaborationMode"] = _build_collaboration_mode(
+                        collaboration_mode, model or (db_meta or {}).get("model") or (prev or {}).get("model"), effort)
+                call_control_rpc(lambda rpc: rpc.request("thread/settings/update", settings, timeout=10.0))
+            q_cmd = [find_codex_bin(), "queue", "--thread", thread_id, "--message", prompt]
+            q_res = subprocess.run(q_cmd, capture_output=True, text=True, timeout=15)
+            if q_res.returncode != 0:
+                self.ledger.update_run(run_id, status="failed", error=q_res.stderr.strip())
+                raise RuntimeError(f"codex queue failed: {q_res.stderr.strip()}")
+            if open_desktop:
+                open_deep_link(thread_deep_link(thread_id))
+
             active = _ActiveRun(run_id=run_id, thread_id=thread_id, mode="desktop_live")
             with self._runs_lock:
                 self._active_runs[run_id] = active
@@ -786,12 +878,16 @@ class CodexBridgeEngine:
                 resume_params["approvalPolicy"] = approval_policy
             if approvals_reviewer:
                 resume_params["approvalsReviewer"] = approvals_reviewer
-            rpc.request("thread/resume", resume_params, timeout=15.0)
+            resumed = rpc.request("thread/resume", resume_params, timeout=15.0)
+            thread_obj = resumed.get("thread") or {}
 
             turn_params: Dict[str, Any] = {
                 "threadId": thread_id,
                 "input": [{"type": "text", "text": prompt, "text_elements": []}],
             }
+            if collaboration_mode is not None:
+                turn_params["collaborationMode"] = _build_collaboration_mode(
+                    collaboration_mode, model or thread_obj.get("model") or (db_meta or {}).get("model"), effort)
             if model:
                 turn_params["model"] = model
             if effort:
@@ -818,6 +914,7 @@ class CodexBridgeEngine:
             approvals_reviewer=approvals_reviewer or (prev or {}).get("approvals_reviewer"),
             rollout_path=rollout_path,
             deep_link=thread_deep_link(thread_id),
+            meta={**(prev or {}).get("meta", {}), "leader_approval": leader_approval},
         )
         active = _ActiveRun(run_id=run_id, thread_id=thread_id, mode="headless_rpc")
         active.rpc = rpc
@@ -893,20 +990,23 @@ class CodexBridgeEngine:
         with self._runs_lock:
             run_id = self._cb_to_run.get(callback_id)
             active = self._active_runs.get(run_id) if run_id else None
-        if not active or callback_id not in active.pending_callbacks:
+        callback = self.ledger.get_callback(callback_id)
+        if not callback or callback["status"] != "pending":
             raise RuntimeError(f"Callback {callback_id} is not active or already expired.")
-
-        _, ev, holder = active.pending_callbacks[callback_id]
-        holder["reply_text"] = answer
-        holder["success"] = success
-        if decision:
-            holder["decision"] = decision
-        self.ledger.resolve_callback(callback_id, answer)
-        ev.set()
-
+        run_id = callback["run_id"]
+        active = active or self._find_active(run_id=run_id)
+        resolved_decision = decision if decision is not None else ("accept" if success else "decline")
+        self.ledger.resolve_callback(callback_id, answer, resolved_decision)
+        self.ledger.update_run(run_id, status="running")
+        if active:
+            active.notify("running")
+            if callback_id in active.pending_callbacks:
+                _, ev, holder = active.pending_callbacks[callback_id]
+                holder.update(reply_text=answer, success=success, decision=resolved_decision)
+                ev.set()
         if not wait:
-            return {"ok": True, "callback_id": callback_id, "run_id": active.run_id, "status": "resumed"}
-        return self.wait(run_ids=[active.run_id], timeout_seconds=timeout_seconds)["runs"][0]
+            return {"ok": True, "callback_id": callback_id, "run_id": run_id, "status": "resumed"}
+        return self.wait(run_ids=[run_id], timeout_seconds=timeout_seconds)["runs"][0]
 
     def wait(
         self,
@@ -926,7 +1026,11 @@ class CodexBridgeEngine:
             while time.time() < deadline:
                 active = self._find_active(run_id=rid)
                 if active is None:
-                    break
+                    row = self.ledger.get_run(run_id=rid)
+                    if not row or row["status"] != "running":
+                        break
+                    time.sleep(min(0.25, max(0, deadline - time.time())))
+                    continue
                 with active.state_changed:
                     if active.status in ("completed", "failed", "aborted", "timeout", "cancelled", "interrupted", "waiting_for_leader"):
                         break
@@ -954,16 +1058,18 @@ class CodexBridgeEngine:
             "deep_link": row.get("deep_link") or thread_deep_link(row["thread_id"]),
             "final_message": row.get("last_message"),
             "error": row.get("error"),
+            "plan": None,
         }
 
         if row["status"] == "waiting_for_leader":
-            cbs = [c for c in self.ledger.list_callbacks(status="pending") if c["run_id"] == run_id]
+            cbs = [c for c in self.ledger.list_callbacks(status="pending", limit=-1) if c["run_id"] == run_id]
             out["pending_callbacks"] = cbs
 
+        rp = row.get("rollout_path") or find_rollout_path(row["thread_id"])
+        parsed = parse_rollout_summary(rp or "", max_turns=3, include_tool_outputs=False)
+        out["plan"] = parsed.get("plan")
         if row["status"] in ("completed", "aborted"):
-            rp = row.get("rollout_path") or find_rollout_path(row["thread_id"])
             if rp:
-                parsed = parse_rollout_summary(rp, max_turns=3, include_tool_outputs=False)
                 out["turns_count"] = parsed.get("turns_count")
                 out["token_usage"] = parsed.get("token_usage")
                 if not out["final_message"] and parsed.get("final_message"):
@@ -1033,6 +1139,7 @@ class CodexBridgeEngine:
             "effort": db_meta.get("reasoning_effort") or (row or {}).get("effort"),
             "deep_link": thread_deep_link(tid),
             "final_message": parsed.get("final_message") or (row or {}).get("last_message"),
+            "plan": parsed.get("plan"),
             "turns_count": parsed.get("turns_count", 0),
             "turns": parsed.get("turns", []),
             "token_usage": parsed.get("token_usage"),

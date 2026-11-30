@@ -20,7 +20,7 @@
           {
             "type": "command",
             "command": "python3 \"/ABSOLUTE/PATH/TO/codex-bridge/src/codex_bridge/hook_bridge.py\" PermissionRequest",
-            "timeout": 10,
+            "timeout": 120,
             "statusMessage": "Reporting Codex permission request to codex-bridge"
           }
         ]

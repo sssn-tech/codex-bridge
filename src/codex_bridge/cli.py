@@ -33,11 +33,15 @@ def main() -> int:
     p_run.add_argument("--prompt", default=None)
     p_run.add_argument("--mode", choices=["desktop_live", "headless_rpc"], default="desktop_live")
     p_run.add_argument("--model", default=None)
+    p_run.add_argument("--collaboration-mode", choices=["plan", "default"], default=None)
+    p_run.add_argument("--plan", dest="collaboration_mode", action="store_const", const="plan")
+    p_run.add_argument("--leader-approval", action="store_true")
     p_run.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max", "ultra"], default=None)
     p_run.add_argument("--sandbox", choices=["read-only", "workspace-write", "danger-full-access"], default="workspace-write")
     p_run.add_argument("--permissions", default=None)
     p_run.add_argument("--approval-policy", choices=["never", "on-request", "untrusted"], default="never")
     p_run.add_argument("--approvals-reviewer", choices=["auto_review", "user"], default="auto_review")
+    p_run.add_argument("--approved-plan", default=None, help="Approved plan Markdown or path to a text file.")
     p_run.add_argument("--goal", default=None)
     p_run.add_argument("--goal-token-budget", type=int, default=None)
     p_run.add_argument("--title", default=None)
@@ -52,6 +56,9 @@ def main() -> int:
     p_send.add_argument("--prompt", required=True)
     p_send.add_argument("--mode", choices=["auto", "desktop_live", "headless_rpc"], default="auto")
     p_send.add_argument("--model", default=None)
+    p_send.add_argument("--collaboration-mode", choices=["plan", "default"], default=None)
+    p_send.add_argument("--plan", dest="collaboration_mode", action="store_const", const="plan")
+    p_send.add_argument("--leader-approval", action="store_true")
     p_send.add_argument("--effort", default=None)
     p_send.add_argument("--no-open", action="store_true")
     p_send.add_argument("--no-wait", action="store_true")
@@ -88,6 +95,14 @@ def main() -> int:
     if args.cmd == "capabilities":
         _out(engine.capabilities(cwd=args.cwd))
     elif args.cmd == "run":
+        approved_plan = args.approved_plan
+        if approved_plan:
+            try:
+                plan_path = Path(approved_plan).expanduser()
+                if plan_path.is_file():
+                    approved_plan = plan_path.read_text(encoding="utf-8")
+            except OSError:
+                pass  # Literal Markdown may exceed filesystem path limits.
         schema = None
         if args.output_schema:
             p = Path(args.output_schema)
@@ -97,6 +112,8 @@ def main() -> int:
                 cwd=args.cwd,
                 prompt=args.prompt,
                 mode=args.mode,
+                collaboration_mode=args.collaboration_mode,
+                leader_approval=args.leader_approval,
                 model=args.model,
                 effort=args.effort,
                 sandbox=args.sandbox,
@@ -108,6 +125,7 @@ def main() -> int:
                 title=args.title,
                 leader_task_id=args.leader_task_id,
                 output_schema=schema,
+                approved_plan=approved_plan,
                 open_desktop=False if args.no_open else None,
                 wait=not args.no_wait,
                 timeout_seconds=args.timeout,
@@ -119,6 +137,8 @@ def main() -> int:
                 thread_id=args.thread,
                 prompt=args.prompt,
                 mode=args.mode,
+                collaboration_mode=args.collaboration_mode,
+                leader_approval=args.leader_approval,
                 model=args.model,
                 effort=args.effort,
                 open_desktop=False if args.no_open else None,

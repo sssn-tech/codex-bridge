@@ -62,6 +62,7 @@ def main() -> int:
     session_id = payload.get("session_id")
     turn_id = payload.get("turn_id")
 
+    run = None
     try:
         ledger = BridgeLedger()
         run = ledger.get_run(thread_id=session_id) if session_id else None
@@ -100,6 +101,30 @@ def main() -> int:
     except Exception:
         # Never block Codex due to hook storage issues
         pass
+
+    if event_name == "PermissionRequest" and run and run.get("meta", {}).get("leader_approval"):
+        cb_id = ledger.create_callback(
+            run["run_id"], session_id, "PermissionRequest",
+            {key: payload.get(key) for key in ("tool_name", "tool_input", "cwd", "permission_mode")},
+            turn_id=turn_id,
+        )
+        ledger.update_run(run["run_id"], status="waiting_for_leader")
+        deadline = time.monotonic() + float(os.environ.get("CODEX_BRIDGE_APPROVAL_TIMEOUT", "110"))
+        while time.monotonic() < deadline:
+            callback = ledger.get_callback(cb_id)
+            if callback and callback["status"] == "resolved":
+                denied = callback.get("decision") in ("decline", "cancel", "deny")
+                decision = {"behavior": "deny" if denied else "allow"}
+                if denied:
+                    decision["message"] = callback.get("reply_text") or "Denied by Leader."
+                ledger.update_run(run["run_id"], status="running")
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}))
+                return 0
+            time.sleep(0.25)
+        ledger.expire_callback(cb_id)
+        ledger.update_run(run["run_id"], status="running")
+        print("{}")
+        return 0
 
     # Event-specific stdout contract
     if event_name == "Stop":

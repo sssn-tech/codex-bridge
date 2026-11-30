@@ -62,7 +62,8 @@ Call `codex_capabilities` once per session if you are unsure which models or pro
 
 1. **Scope & correlate**: Pick a short `leader_task_id` (e.g. `feat-auth-01`) so every Codex call for the same user request stays grouped in the Leader ledger and clearly titled (`[Leader/<id>] ...`) in Codex Desktop.
 2. **Dispatch cleanly**:
-   - Single task (live): `codex_run(cwd=..., prompt=..., mode="desktop_live", model=..., effort=..., sandbox=..., leader_task_id=..., title=...)`.
+   - Single short task (live): `codex_run(cwd=..., prompt=..., mode="desktop_live", model=..., effort=..., sandbox=..., leader_task_id=..., title=...)`.
+   - Multi-file / `high`+ effort tasks (may exceed an MCP client's ~3-minute per-call timeout): dispatch with `wait=False`, then check progress with `codex_status` or `codex_wait(timeout_seconds=120)`.
    - Parallel tasks: call `codex_run(..., mode="headless_rpc", wait=False)` for each subtask, then `codex_wait(run_ids=[...])`.
 3. **Handle mid-turn callbacks (two-way wakeup)**:
    - If `codex_run` or `codex_wait` returns `status="waiting_for_leader"` with `pending_callbacks`, inspect the question, decide as Leader (or ask the human if a product decision is needed), and call `codex_reply_callback(callback_id=..., answer=...)`.
@@ -78,3 +79,19 @@ Call `codex_capabilities` once per session if you are unsure which models or pro
 
 - Complete tool parameter & return reference: [tools-reference.md](./references/tools-reference.md)
 - Codex Hooks & `ask_leader` bidirectional callback patterns: [hooks-and-callbacks.md](./references/hooks-and-callbacks.md)
+
+## Plan Mode and Leader Approval
+
+Use `codex_run(..., collaboration_mode="plan")` to plan; results expose the latest
+`plan` text. Start implementation with `approved_plan="<approved Markdown>"` and
+`collaboration_mode="default"`, or switch an existing thread with
+`codex_send(..., collaboration_mode="default")` (auto mode selects `headless_rpc`).
+CLI: `run --plan`, `run --approved-plan <text-or-file>`, and
+`send --collaboration-mode default`.
+
+Set `leader_approval=True` on `codex_run` or `codex_send` in **either**
+`desktop_live` or `headless_rpc` (CLI: `--leader-approval`). This changes an unset
+or `never` approval policy to `on-request` and forces reviewer `user`.
+On `waiting_for_leader`, inspect `pending_callbacks`, then use
+`codex_reply_callback(callback_id=..., answer=..., decision="accept")`.
+Decisions: `accept`, `acceptForSession`, `decline`, `cancel`.

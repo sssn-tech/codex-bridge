@@ -35,3 +35,18 @@ Pass `enable_ask_leader=True` to `codex_run`:
    ```
 4. The Leader calls `codex_reply_callback(callback_id="cb_...", answer="Use TOML.")`.
 5. Codex receives the answer inline and finishes the turn seamlessly.
+
+## Top-Level Agent Approval (Both Modes)
+
+Enable `leader_approval=True` on run/send. RPC approvals pause for a Leader reply;
+Desktop `PermissionRequest` hooks create a SQLite callback and wait synchronously.
+`codex_run(wait=True)` / `codex_wait` returns `waiting_for_leader` with callbacks.
+Reply with `codex_reply_callback(callback_id=..., answer="Reason", decision="accept")`;
+`accept` / `acceptForSession` allow, and `decline` / `cancel` deny. Desktop replies
+work even from a new bridge process. `wait=True` waits for completion or the next callback.
+The Desktop hook waits 110 seconds by default (`CODEX_BRIDGE_APPROVAL_TIMEOUT`),
+within its 120-second hook timeout. Expired requests return `{}` for normal human
+approval; without Leader approval, the hook remains non-blocking.
+
+Plan Mode is independent: use `collaboration_mode="plan"`, inspect result `plan`,
+and pass `approved_plan` Markdown to a new run with `collaboration_mode="default"`.
