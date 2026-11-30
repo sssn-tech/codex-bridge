@@ -1,0 +1,65 @@
+{
+  "description": "codex-bridge lifecycle hooks for Leader-Executor event sync.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"/ABSOLUTE/PATH/TO/codex-bridge/src/codex_bridge/hook_bridge.py\" Stop",
+            "timeout": 15,
+            "statusMessage": "Syncing Codex turn completion to codex-bridge"
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"/ABSOLUTE/PATH/TO/codex-bridge/src/codex_bridge/hook_bridge.py\" PermissionRequest",
+            "timeout": 10,
+            "statusMessage": "Reporting Codex permission request to codex-bridge"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"/ABSOLUTE/PATH/TO/codex-bridge/src/codex_bridge/hook_bridge.py\" PostToolUse",
+            "async": true,
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"/ABSOLUTE/PATH/TO/codex-bridge/src/codex_bridge/hook_bridge.py\" SessionEnd",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"/ABSOLUTE/PATH/TO/codex-bridge/src/codex_bridge/hook_bridge.py\" Interrupt",
+            "timeout": 3
+          }
+        ]
+      }
+    ]
+  }
+}

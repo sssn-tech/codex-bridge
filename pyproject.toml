@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "codex-bridge"
+version = "0.1.0"
+description = "Turn OpenAI Codex (CLI + Desktop) into a real-time observable, agent-friendly Executor / Sub-Agent via MCP, Skills, and Hooks."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+codex-bridge = "codex_bridge.cli:main"
+codex-bridge-mcp = "codex_bridge.mcp_server:main"
+codex-bridge-hook = "codex_bridge.hook_bridge:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
