@@ -11,3 +11,4 @@ venv/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+assets/demo/frames/
