@@ -7,40 +7,47 @@
 
 > Turn OpenAI Codex (CLI + Desktop) into a **real-time observable, agent-friendly Executor / Sub-Agent** for any Leader agent (Antigravity, Claude Code, Cursor, Gemini CLI, or custom agents) via zero-dependency **MCP + Skill + Codex Hooks**.
 
+`codex-bridge` is built for developers who **prefer not to talk to Codex directly, yet love Codex's raw coding rigor**: the Leader agent clarifies the ask, writes the spec and reports back in plain language, while Codex does the execution.
+
+## Without codex-bridge: it works, but Codex is a black box
+
 <p align="center">
-  <img src="assets/demo-en.gif" alt="codex-bridge demo: a user asks Claude for a feature, Claude writes precise specs and launches Codex Desktop as live sub-agents, Codex hooks report back, and Claude explains the result in plain language" width="100%">
+  <img src="assets/without-bridge-en.gif" alt="Demo without codex-bridge: the Leader shells out to codex exec, can't resume yesterday's session and starts a new one; Codex Desktop shows nothing; the Leader keeps tailing logs and its context usage climbs past 80%" width="100%">
 </p>
 
-**What you're seeing:**
+A Leader agent can already call Codex, usually by running `codex exec` in a shell. That turns Codex into a **disposable, fire-and-forget black box**, with three problems:
 
-1. **You ask your Leader agent** (Claude Code, Gemini CLI, …) in plain language.
-2. **The Leader turns the ask into precise specs** (goal, scope, non-goals, acceptance command, stop condition) and dispatches them via MCP `codex_run`.
-3. **Codex Desktop opens as live sub-agents.** Every reasoning step, command, and diff streams in real time, and you can jump in and steer.
-4. **Codex Hooks call back.** `Stop` / `PostToolUse` / `PermissionRequest` wake the Leader; it doesn't poll.
-5. **The Leader reports in human language.** Codex's terse jargon (highlighted in amber in the demo) stays behind the scenes, and the report includes a `codex://threads/<id>` link to the full trajectory.
+1. **Fire-and-forget sessions pile up.** Every `codex exec` starts a new session with no title and no owning task, and the Leader doesn't remember any of them. "Continue yesterday's session" means starting yet another one and re-explaining the background.
+2. **You can't see anything.** `codex exec` sessions never show up in Codex Desktop (`source="exec"`). All you see is the Leader: not the prompt it sent Codex (often hidden in a temp file), not Codex's reasoning, commands, or file edits.
+3. **The Leader can't tell when Codex is done.** It has to `sleep` + `tail` the log over and over, and each poll dumps hundreds of log lines into its context.
 
-### Who is this for?
+## With codex-bridge: each problem is solved
 
-`codex-bridge` is built for developers who **prefer not to talk to Codex directly, yet love Codex's raw coding rigor**.
+<p align="center">
+  <img src="assets/with-bridge-en.gif" alt="Demo with codex-bridge: the Leader dispatches two specs via codex_run, threads are titled by leader_task_id and recorded in the ledger; Codex Desktop streams the spec, reasoning, commands and diffs live; the Leader idles until a Stop hook wakes it, reports in plain language, then resumes the same thread with codex_send" width="100%">
+</p>
 
-Sure, Gemini or Claude Code can already shell out to Codex directly (usually via `codex exec`), but that reduces Codex to a **disposable, fire-and-forget black-box tool**:
-- Sessions stay invisible to the developer (they never show up in Codex Desktop, so you can't watch, audit, or step in live);
-- Threads are painful to organize, resume, or trace later (neither Gemini nor Claude Code maintains dedicated memory of your Codex sessions).
+The same kind of ask, now through MCP:
 
-`codex-bridge` turns Codex into a **live-observable, approvable, traceable sub-agent** you can inspect or take over in Codex Desktop at any moment.
+| | Without codex-bridge | With codex-bridge |
+| :--- | :--- | :--- |
+| **1. Sessions** | Every `codex exec` is a new session: untitled, unowned, can't be resumed | `codex_run` records each thread under a `leader_task_id` in a SQLite ledger, titles it `[Leader/<task>] …` and files it under the right project. `codex_send` later continues the **same thread**, with no re-briefing |
+| **2. Visibility** | Sessions never reach Codex Desktop, so agent-to-agent messages and Codex's trajectory are invisible | The default `desktop_live` mode streams everything in Codex Desktop: the Leader's spec, reasoning, commands and diffs. You can jump in and steer at any time |
+| **3. Awareness** | The Leader polls logs and wastes its context | Codex Hooks (`Stop` / `PostToolUse` / `PermissionRequest`) wake the Leader. No polling while it waits, and no context spent |
 
-### Highlights
+One more detail in the demo: Codex replies in terse jargon (highlighted in amber), so the Leader translates the result into plain language and includes a `codex://threads/<id>` link to the full trajectory.
+
+### More highlights
 
 | | |
 | :--- | :--- |
-| 👀 **Live & observable** | Codex runs in **Codex Desktop**, not hidden `codex exec` jobs. The whole trajectory is visible while it runs, with no writer-lock conflicts. |
-| 🔁 **Hook-powered collaboration** | MCP sends work down and Codex Hooks send events up. The Leader and Codex coordinate through events, including threads you continue by hand in Desktop. |
-| 🧭 **Plan Mode & Leader Approval** | Native Plan Mode (`collaboration_mode="plan"` / `approved_plan`) for plan-then-implement flows, plus **Top-Level Agent Approval** (`leader_approval=true`) in both `desktop_live` (via synchronous `PermissionRequest` Hook) and `headless_rpc` so the Leader can review and approve/deny escalations before Codex executes them. |
+| 🧭 **Plan Mode & Leader Approval** | Native Plan Mode (`collaboration_mode="plan"` / `approved_plan`) for plan-then-implement flows, plus **Top-Level Agent Approval** (`leader_approval=true`) in both `desktop_live` (via synchronous `PermissionRequest` Hook) and `headless_rpc`, so the Leader can review and approve/deny escalations before Codex executes them. |
 | 🧠 **Each agent does what it's good at** | Codex is an excellent executor, but it's **prompt-sensitive** and replies in terse jargon. The Leader owns requirements, writes the spec, and **translates the results for humans**. |
+| 🪶 **Zero dependencies** | Python 3.9+ standard library only, no `pip install`. Works with any MCP client (Antigravity, Claude Code, Cursor, Gemini CLI, …). |
 
 ---
 
-## Why `codex-bridge`?
+## How it works
 
 Standard `codex exec` runs are hidden from Codex Desktop's sidebar (`source="exec"`), while driving a live thread directly through an external `app-server` holds an exclusive writer lock (`~/.codex/thread-writer-locks/*.lock`), causing Codex Desktop to show *"This is open in another app"*.
 
@@ -152,7 +159,7 @@ python3 src/codex_bridge/cli.py events --ack
 codex-bridge/
 ├── install.py                         # Universal one-click installer (Antigravity, Claude Code, Cursor, Gemini CLI, Codex Hooks)
 ├── pyproject.toml                     # Zero-dependency Python 3.9+ package
-├── assets/demo-{zh,en}.gif            # README demos (storyboard + renderer in assets/demo/)
+├── assets/{without,with}-bridge-{zh,en}.gif  # README demos (storyboards in assets/demo/, rebuild with build.sh)
 ├── configs/                           # Example MCP & Codex Hooks JSON configs
 ├── skills/codex-leader/               # Generic Leader Agent Skill + references
 ├── src/codex_bridge/

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Capture storyboard.html frame-by-frame with headless Chromium (zero npm deps; Node >= 22 for WebSocket).
-// Usage: node render.mjs <out_frames_dir> [fps=12.5] [lang=en|zh] [speed=1.5]
-// Then:  python3 encode.py <out_frames_dir> ../demo-<lang>.gif
+// Capture a storyboard frame-by-frame with headless Chromium (zero npm deps; Node >= 22 for WebSocket).
+// Usage: node render.mjs <storyboard.html> <out_frames_dir> [fps=12.5] [lang=en|zh] [speed=1.5]
+//        node render.mjs <storyboard.html> <out_dir> --at 3,8.5,14 [lang]   # stills at story times
+// Then:  python3 encode.py <out_frames_dir> ../<name>-<lang>.gif     (or just run ./build.sh)
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,17 +10,22 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const outDir = resolve(process.argv[2] || join(here, 'frames'));
-const fps = Number(process.argv[3] || 12.5);
-const lang = process.argv[4] || 'en';
-const speed = process.argv[5] || '1.5';
+const args = process.argv.slice(2);
+const board = resolve(here, args[0] || 'with-bridge.html');
+const outDir = resolve(args[1] || join(here, 'frames'));
+const atIdx = args.indexOf('--at');
+const stills = atIdx >= 0 ? args[atIdx + 1].split(',').map(Number) : null;
+const rest = atIdx >= 0 ? args.slice(atIdx + 2) : args.slice(2);
+const fps = stills ? 0 : Number(rest[0] || 12.5);
+const lang = (stills ? rest[0] : rest[1]) || 'en';
+const speed = (stills ? null : rest[2]) || '1.5';
 const W = 1200, H = 675, PORT = 9300 + Math.floor(Math.random() * 500);
 const bin = process.env.CHROME_BIN || 'chromium';
 mkdirSync(outDir, { recursive: true });
 
 const chrome = spawn(bin, [
   '--headless=new', `--remote-debugging-port=${PORT}`, '--hide-scrollbars', '--no-first-run',
-  '--force-color-profile=srgb', '--font-render-hinting=none',
+  '--force-color-profile=srgb', '--font-render-hinting=none', '--allow-file-access-from-files',
   `--user-data-dir=${mkdtempSync(join(tmpdir(), 'cb-demo-'))}`, `--window-size=${W},${H}`, 'about:blank',
 ], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -41,7 +47,7 @@ const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: t
 const S = (m, p) => send(m, p, sessionId);
 await S('Page.enable');
 await S('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 1, mobile: false });
-await S('Page.navigate', { url: pathToFileURL(join(here, 'storyboard.html')).href + `?render=1&lang=${lang}&speed=${speed}` });
+await S('Page.navigate', { url: pathToFileURL(board).href + `?render=1&lang=${lang}&speed=${stills ? 1 : speed}` });
 const ev = async expr => (await S('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })).result.value;
 for (let i = 0; i < 200; i++) { if (await ev('location.protocol === "file:" && document.readyState === "complete" && !!window.__ready').catch(() => false)) break; await sleep(100); }
 await ev('window.__ready');
@@ -49,13 +55,21 @@ await sleep(300);
 const duration = await ev('window.__DURATION');
 if (!(duration > 0)) { chrome.kill(); throw new Error(`storyboard not ready (duration=${duration})`); }
 
-const n = Math.round(duration * fps);
-for (let i = 0; i < n; i++) {
-  await ev(`window.__setT(${(i / fps).toFixed(4)})`);
+const shot = async (t, name) => {
+  await ev(`window.__setT(${t.toFixed(4)})`);
   const { data } = await S('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: W, height: H, scale: 1 } });
-  writeFileSync(join(outDir, `f${String(i).padStart(4, '0')}.png`), Buffer.from(data, 'base64'));
-  if (i % 50 === 0) console.log(`frame ${i}/${n}`);
+  writeFileSync(join(outDir, name), Buffer.from(data, 'base64'));
+};
+if (stills) {
+  for (const t of stills) await shot(t, `t${String(t).replace('.', '_')}.png`);
+  console.log(`done: ${stills.length} stills -> ${outDir}`);
+} else {
+  const n = Math.round(duration * fps);
+  for (let i = 0; i < n; i++) {
+    await shot(i / fps, `f${String(i).padStart(4, '0')}.png`);
+    if (i % 50 === 0) console.log(`frame ${i}/${n}`);
+  }
+  console.log(`done: ${n} frames @ ${fps}fps -> ${outDir}`);
 }
-console.log(`done: ${n} frames @ ${fps}fps -> ${outDir}`);
 ws.close(); chrome.kill();
 process.exit(0);

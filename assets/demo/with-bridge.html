@@ -1,0 +1,372 @@
+<!doctype html>
+<!--
+  codex-bridge README demo, part 2/2: WITH codex-bridge.
+  The same ask as without-bridge.html, now through MCP + Codex Hooks. Each problem is solved:
+    ① managed sessions: leader_task_id, titled threads, codex_send resumes the same thread
+    ② fully visible: Codex Desktop streams the spec, reasoning, commands and diffs live
+    ③ hook wake-up: the Leader sits idle (no polling) until a Stop hook arrives
+  See common.js for how the timeline is rendered.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>codex-bridge demo · with</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=block" rel="stylesheet">
+<link rel="stylesheet" href="common.css">
+<style>
+  /* bridge strip */
+  #bridge { position: absolute; left: 440px; top: 96px; width: 48px; height: 470px; }
+  #bridge .rail { position: absolute; left: 23px; top: 0; bottom: 0; width: 2px; background: linear-gradient(#232838, #2c3346 50%, #232838); border-radius: 2px; }
+  #bridge .name { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%) rotate(-90deg); white-space: nowrap; font-family: var(--mono); font-size: 10.5px; letter-spacing: 2px; color: #59627a; background: var(--bg); padding: 4px 8px; }
+  .node { position: absolute; left: 24px; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #1a1f2c; border: 2px solid #3a4257; }
+  .nlabel { position: absolute; left: 24px; transform: translateX(-50%); font-family: var(--mono); font-size: 9.5px; font-weight: 700; letter-spacing: 1px; color: #6b7385; white-space: nowrap; }
+  #codexIdle { position: absolute; left: 500px; top: 60px; width: 676px; height: 536px; border-radius: 12px; border: 1px dashed #232837; display: grid; place-items: center; }
+  #codexIdle .ic { display: flex; flex-direction: column; align-items: center; gap: 12px; color: #59627a; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <!-- header -->
+  <div id="header">
+    <div class="brand"><svg width="20" height="20"><use href="#codexicon"/></svg>codex-bridge <span class="mode good" data-k="mode">WITH codex-bridge</span></div>
+    <div class="steps good">
+      <div class="step"><b>1</b><span data-k="step0">Managed sessions</span></div>
+      <div class="step"><b>2</b><span data-k="step1">Fully visible</span></div>
+      <div class="step"><b>3</b><span data-k="step2">Hook wake-up</span></div>
+    </div>
+  </div>
+
+  <!-- Leader agent window -->
+  <div class="win" id="leader">
+    <div class="titlebar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="seg">
+        <span class="on"><svg width="14" height="14"><use href="#claude"/></svg>Claude</span>
+        <span><svg width="13" height="13"><use href="#gemini"/></svg>Gemini</span>
+      </div>
+      <div class="seg-label" data-k="leader">LEADER</div>
+    </div>
+    <div id="lview"><div id="lfeed">
+      <div class="item" data-at="3.35"><div class="in">
+        <div class="ubub" id="umsg" data-k="umsg">Add JWT login to our API, and fix those flaky tests pls</div>
+      </div></div>
+      <div class="item" data-at="3.95"><div class="in">
+        <div class="who"><svg width="16" height="16"><use href="#claude"/></svg>Claude</div>
+        <div class="thinking" id="thinkA" style="display:none" data-k="thinking">Turning this into precise specs for Codex…</div>
+        <div class="atext" id="aIntro" data-k="intro">On it — I'll write two tight specs and hand them to Codex as live sub-agents.</div>
+      </div></div>
+      <div class="item" data-at="5.35"><div class="in">
+        <div class="tcard" id="card1">
+          <div class="th"><svg width="13" height="13"><use href="#plug"/></svg><span class="fn">codex_run</span><span>· desktop_live</span><span class="pill">feat-auth-01</span></div>
+          <div class="tb">
+            <div><span class="k">GOAL</span>Bearer-JWT on /api/*, HS256, 15m exp</div>
+            <div><span class="k">SCOPE</span>src/auth/**, src/app.py</div>
+            <div><span class="k">DON'T</span>touch db/ or migrations</div>
+            <div><span class="k g">ACCEPT</span>pytest -q tests/auth → all green</div>
+          </div>
+        </div>
+      </div></div>
+      <div class="item" data-at="6.0"><div class="in">
+        <div class="tcard mini" id="card2">
+          <div class="th"><svg width="13" height="13"><use href="#plug"/></svg><span class="fn">codex_run</span><span>· Fix flaky tests</span><span class="pill">feat-auth-01</span></div>
+        </div>
+      </div></div>
+      <div class="item" data-at="6.65"><div class="in">
+        <div class="sysline ledger"><svg width="13" height="13" style="color:#2f7d4f"><use href="#book"/></svg><span class="mono">ledger</span><span data-k="ledger">feat-auth-01 → 2 threads, titled &amp; linked</span></div>
+      </div></div>
+      <div class="item" data-at="7.35"><div class="in">
+        <div class="sysline"><svg width="13" height="13"><use href="#ext"/></svg><span data-k="opened">Opened</span> <span class="mono">codex://threads/019a3f…c41</span></div>
+      </div></div>
+      <div class="item" data-at="8.0" data-until="15.95"><div class="in">
+        <div class="idle"><span class="d"></span><span data-k="idle">Idle — will wake on a Codex hook (no polling, no context spent)</span></div>
+      </div></div>
+      <div class="item" data-at="16.0"><div class="in">
+        <div class="hook"><svg width="13" height="13"><use href="#bolt"/></svg><span class="mono">hook · Stop</span>Fix flaky tests<span class="ok">19 passed</span></div>
+      </div></div>
+      <div class="item" data-at="16.75"><div class="in">
+        <div class="hook"><svg width="13" height="13"><use href="#bolt"/></svg><span class="mono">hook · Stop</span>JWT auth<span class="ok">12 passed</span></div>
+      </div></div>
+      <div class="item" data-at="18.5"><div class="in">
+        <div class="who"><svg width="16" height="16"><use href="#claude"/></svg>Claude<span class="htag" id="htag" data-k="htag">plain language</span></div>
+        <div class="atext" id="report" data-k="report">Done! Every /api route now needs a login token, and tokens expire after 15 minutes. The flaky tests kept failing because they shared one database — each test now gets its own. All 31 tests pass.</div>
+        <div class="link" id="rlink"><svg width="12" height="12"><use href="#ext"/></svg><span data-k="watch">Watch the full run</span> · codex://threads/019a3f…c41</div>
+      </div></div>
+      <div class="item" data-at="25.05"><div class="in">
+        <div class="ubub" id="umsg2" data-k="umsg2">Actually, make tokens expire after 30 minutes</div>
+      </div></div>
+      <div class="item" data-at="25.6"><div class="in">
+        <div class="tcard" id="card3">
+          <div class="th"><svg width="13" height="13"><use href="#plug"/></svg><span class="fn">codex_send</span><span>· thread 019a3f…c41</span><span class="pill green" data-k="same">same thread</span></div>
+          <div class="tb">
+            <div><span class="k">SET</span>token TTL 15m → 30m</div>
+            <div><span class="k g">ACCEPT</span>pytest -q tests/auth → all green</div>
+          </div>
+        </div>
+      </div></div>
+      <div class="item" data-at="26.3" data-until="28.75"><div class="in">
+        <div class="idle"><span class="d"></span><span data-k="idle2">Idle — resumed the existing thread, no re-briefing</span></div>
+      </div></div>
+      <div class="item" data-at="28.8"><div class="in">
+        <div class="hook"><svg width="13" height="13"><use href="#bolt"/></svg><span class="mono">hook · Stop</span>JWT auth · TTL 30m<span class="ok">12 passed</span></div>
+      </div></div>
+    </div></div>
+    <div id="ctx"><span class="lbl" data-k="ctx">Context</span><div class="bar"><i></i></div><span class="pct">0%</span><span class="polls"></span></div>
+    <div id="linput"><span id="ltext"></span><span class="send"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+  </div>
+
+  <!-- bridge strip -->
+  <div id="bridge">
+    <div class="rail"></div>
+    <div class="name">codex-bridge</div>
+    <div class="nlabel" style="top:92px">MCP ▸</div>
+    <div class="node" id="nodeMcp" style="top:120px"></div>
+    <div class="node" id="nodeHook" style="top:360px"></div>
+    <div class="nlabel" style="top:376px">◂ HOOKS</div>
+  </div>
+
+  <!-- Codex idle placeholder -->
+  <div id="codexIdle"><div class="ic"><svg id="idleIcon" width="58" height="58"><use href="#codexicon"/></svg>Codex Desktop</div></div>
+
+  <!-- Codex Desktop window -->
+  <div class="win" id="codex">
+    <div class="titlebar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="ctitle"><svg width="16" height="16"><use href="#codexicon"/></svg>Codex Desktop</div>
+      <div class="cproj">~/code/api-server</div>
+    </div>
+    <div id="cside">
+      <div class="newt"><span style="font-size:14px;line-height:1">+</span> New thread</div>
+      <div class="sect">api-server</div>
+      <div class="th-item act" id="thA"><span class="st" data-runs="0-15.0,26.3-28.3"></span><div><span class="lt">[Leader/feat-auth-01]</span><br>JWT auth</div></div>
+      <div class="th-item" id="thB"><span class="st" data-runs="0-15.55"></span><div><span class="lt">[Leader/feat-auth-01]</span><br>Fix flaky tests</div></div>
+      <div class="th-item old"><span class="st"></span><div>Refactor settings loader</div></div>
+      <div class="th-item old"><span class="st"></span><div>Bump httpx to 0.28</div></div>
+      <div class="sect" style="margin-top:14px">web-dashboard</div>
+      <div class="th-item old"><span class="st"></span><div>Dark mode for charts</div></div>
+    </div>
+    <div id="cmain">
+      <div id="chead">[Leader/feat-auth-01] JWT auth <span class="live" id="liveBadge"><i id="liveDot"></i><span id="liveTxt">LIVE</span></span><span class="chip">gpt-6.2-astra · high</span></div>
+      <div id="cview"><div id="cfeed">
+        <div class="item" data-at="7.9"><div class="in">
+          <div class="pblock"><div class="lbl"><svg width="12" height="12"><use href="#plug"/></svg><span data-k="plbl">Prompt from Leader · via codex-bridge — you see exactly what was sent</span></div>
+            <div class="mono">GOAL Bearer-JWT on /api/*, HS256, 15m exp<br>SCOPE src/auth/**, src/app.py · DON'T touch db/ …</div></div>
+        </div></div>
+        <div class="item" data-at="8.8"><div class="in">
+          <div class="think"><b>Thinking</b>need issue+verify; check where session middleware hooks into router first.</div>
+        </div></div>
+        <div class="item" data-at="9.7"><div class="in">
+          <div class="act-row"><svg width="14" height="14"><use href="#term"/></svg>Ran <span class="mono">rg -n "session|auth" src/</span></div>
+          <div class="out">src/app.py:14:  app.include_router(api)
+src/deps.py:7:  def get_session(req: Request): …</div>
+        </div></div>
+        <div class="item" data-at="10.8" data-post="1"><div class="in">
+          <div class="act-row"><svg width="14" height="14"><use href="#pen"/></svg>Edited <span class="mono">src/auth/jwt.py</span><span class="add">+48</span><span class="del">−0</span></div>
+          <div class="out"><span class="a">+ def issue_token(sub: str) -> str:</span><span class="a">+     claims = {"sub": sub, "exp": now() + TTL}</span><span class="a">+     return jwt.encode(claims, SECRET, "HS256")</span><span class="a">+ def require_auth(tok = Depends(bearer)): …</span></div>
+        </div></div>
+        <div class="item" data-at="12.1" data-post="1"><div class="in">
+          <div class="act-row"><svg width="14" height="14"><use href="#pen"/></svg>Edited <span class="mono">src/app.py</span><span class="add">+6</span><span class="del">−2</span></div>
+          <div class="out"><span class="r">- app.include_router(api)</span><span class="a">+ app.include_router(api, dependencies=[Depends(require_auth)])</span></div>
+        </div></div>
+        <div class="item" data-at="13.2" data-post="1"><div class="in">
+          <div class="act-row"><svg width="14" height="14"><use href="#term"/></svg>Ran <span class="mono">pytest -q tests/auth</span></div>
+          <div class="out"><span id="pydots">............</span>                                   <span id="pypass" class="pass">12 passed in 1.84s</span></div>
+        </div></div>
+        <div class="item" data-at="14.5"><div class="in">
+          <div class="final"><span class="jg">impl</span> HS256 JWT via PyJWT (<span class="jg">exp/iat</span>), <code>require_auth</code> <span class="jg">dep</span> on api router; tests/auth <span class="jg">12/12</span>. <span class="jg">refresh-token rotation NYI</span>; <code>JWT_SECRET</code> from env, <span class="jg">no default → 500 if unset</span>.</div>
+          <div class="worked"><span>Worked for 6m 41s</span><span class="jtag" id="jtag"><b>!</b><span data-k="jtag">terse jargon</span></span></div>
+        </div></div>
+        <div class="item" data-at="26.4"><div class="in">
+          <div class="pblock follow"><div class="lbl"><svg width="12" height="12"><use href="#plug"/></svg><span data-k="flbl">Follow-up from Leader · codex_send — same thread, full history kept</span></div>
+            <div class="mono">SET token TTL 15m → 30m · ACCEPT pytest -q tests/auth</div></div>
+        </div></div>
+        <div class="item" data-at="27.1" data-post="1"><div class="in">
+          <div class="act-row"><svg width="14" height="14"><use href="#pen"/></svg>Edited <span class="mono">src/auth/jwt.py</span><span class="add">+1</span><span class="del">−1</span></div>
+          <div class="out"><span class="r">- TTL = timedelta(minutes=15)</span><span class="a">+ TTL = timedelta(minutes=30)</span></div>
+        </div></div>
+        <div class="item" data-at="27.75" data-post="1"><div class="in">
+          <div class="act-row"><svg width="14" height="14"><use href="#term"/></svg>Ran <span class="mono">pytest -q tests/auth</span></div>
+          <div class="out">............                                   <span class="pass">12 passed in 1.79s</span></div>
+        </div></div>
+      </div></div>
+      <div id="ccompose">Ask Codex anything — you can jump in and steer at any time</div>
+    </div>
+  </div>
+
+  <!-- comet overlay -->
+  <svg id="fx" width="1200" height="675" viewBox="0 0 1200 675">
+    <defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+    <g id="comets"></g>
+  </svg>
+
+  <!-- captions -->
+  <div id="caption">
+    <div class="cap" data-from="0" data-to="4.2"><span class="tag ask" data-k="tag0">ASK</span><span data-k="cap0">Same kind of ask — now the Leader calls Codex through <em>codex-bridge</em> (MCP + Hooks)</span></div>
+    <div class="cap good" data-from="4.2" data-to="7.4"><span class="tag good" data-k="tag1">FIXED 1</span><span data-k="cap1"><em>Managed sessions:</em> codex_run files every thread under a leader_task_id, titled per project</span></div>
+    <div class="cap good" data-from="7.4" data-to="15.8"><span class="tag good" data-k="tag2">FIXED 2</span><span data-k="cap2"><em>Fully visible:</em> the spec, reasoning, commands and diffs stream live in Codex Desktop</span></div>
+    <div class="cap good" data-from="15.8" data-to="18.4"><span class="tag good" data-k="tag3">FIXED 3</span><span data-k="cap3"><em>Hook wake-up:</em> the Leader idled with zero polling; a Stop hook wakes it when Codex is done</span></div>
+    <div class="cap" data-from="18.4" data-to="24.0"><span class="tag why" data-k="tag4">REPORT</span><span data-k="cap4">The Leader translates Codex's terse jargon into <em>plain language</em>, plus a link to the full run</span></div>
+    <div class="cap good" data-from="24.0" data-to="30.2"><span class="tag good" data-k="tag5">FIXED 1</span><span data-k="cap5"><em>Resume anytime:</em> codex_send continues the same thread — no re-briefing, nothing lost</span></div>
+  </div>
+
+  <!-- end card -->
+  <div id="endcard">
+    <h1><span class="mode good" style="font-size:15px;padding:6px 12px">WITH</span>codex-bridge</h1>
+    <div class="sub" data-k="sub">Leader agents think &amp; talk. Codex ships code. You watch it all live.</div>
+    <div class="pillars">
+      <div class="pillar good"><div class="ico" style="background:rgba(34,197,94,.14);color:#86efac"><svg width="22" height="22"><use href="#layers"/></svg></div>
+        <h3><span class="n">1</span><span data-k="p0h">Managed sessions</span></h3><p data-k="p0">Threads are titled and filed under a <b>leader_task_id</b> in a ledger; <b>codex_send</b> resumes any of them later.</p></div>
+      <div class="pillar good"><div class="ico" style="background:rgba(34,197,94,.14);color:#86efac"><svg width="22" height="22"><use href="#eye"/></svg></div>
+        <h3><span class="n">2</span><span data-k="p1h">Fully visible</span></h3><p data-k="p1">Every run streams in <b>Codex Desktop</b>: the Leader's spec, reasoning, commands and diffs. Jump in and steer anytime.</p></div>
+      <div class="pillar good"><div class="ico" style="background:rgba(34,197,94,.14);color:#86efac"><svg width="22" height="22"><use href="#bolt"/></svg></div>
+        <h3><span class="n">3</span><span data-k="p2h">Hook wake-up</span></h3><p data-k="p2"><b>Codex Hooks</b> push Stop / PostToolUse / PermissionRequest back up. No polling, no wasted context.</p></div>
+    </div>
+    <div class="install endx"><span>$</span> python3 install.py --target claude-code --target codex-hooks</div>
+    <div class="works endx"><span data-k="works">Works with</span>
+      <span class="w"><svg width="14" height="14"><use href="#claude"/></svg>Claude Code</span>
+      <span class="w"><svg width="13" height="13"><use href="#gemini"/></svg>Gemini CLI</span>
+      <span class="w">Cursor</span><span class="w">Antigravity</span><span class="w" data-k="anymcp">any MCP client</span>
+    </div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+const DURATION = 36.0;  // story seconds (played back at SPEED x)
+const ZH = {
+  mode: '使用 codex-bridge',
+  step0: '会话可管理', step1: '全程可见', step2: 'Hook 唤醒',
+  leader: '顶层 Agent',
+  umsg: '给 API 加上 JWT 登录，顺便把那几个时好时坏的测试修一下',
+  placeholder: '给 Claude 发消息…',
+  thinking: '正在把需求拆成给 Codex 的精确 Spec…',
+  intro: '收到。我先写两份精确的 Spec，再交给 Codex 作为实时 sub-agent 去执行。',
+  ledger: 'feat-auth-01 → 2 个线程，已命名并关联',
+  opened: '已在 Codex Desktop 打开',
+  idle: '空闲中，等 Codex Hook 唤醒（不轮询、不占上下文）',
+  htag: '人话',
+  report: '搞定了！现在所有 /api 接口都需要登录 token，token 15 分钟过期。那几个测试时好时坏，是因为它们共用一个数据库；现在每个测试都有自己独立的库。31 个测试全部通过。',
+  watch: '查看完整执行轨迹',
+  umsg2: 'token 过期时间改成 30 分钟吧',
+  same: '同一会话',
+  idle2: '空闲中，已接上原线程，无需重新交代背景',
+  ctx: '上下文',
+  plbl: '来自顶层 Agent 的 Prompt · 经 codex-bridge 下发，原文可见',
+  flbl: '顶层 Agent 追加指令 · codex_send，同一线程、历史完整保留',
+  jtag: 'Codex 黑话',
+  tag0: '需求', cap0: '同样的需求，这次顶层 Agent 通过 <em>codex-bridge</em>（MCP + Hooks）调用 Codex',
+  tag1: '已解决 ①', cap1: '<em>会话可管理：</em>codex_run 按 leader_task_id 记账，线程自动命名、按项目归档',
+  tag2: '已解决 ②', cap2: '<em>全程可见：</em>Spec、推理、命令、diff 都在 Codex Desktop 实时展开，随时可接管',
+  tag3: '已解决 ③', cap3: '<em>Hook 唤醒：</em>顶层 Agent 全程空闲、零轮询，Codex 一完成 Stop Hook 立即唤醒',
+  tag4: '汇报', cap4: '顶层 Agent 把 Codex 黑话<em>翻译成人话</em>，并附上完整轨迹链接',
+  tag5: '已解决 ①', cap5: '<em>随时续聊：</em>codex_send 直接接上原线程，不用重新交代背景，上下文不丢',
+  sub: '顶层 Agent 负责思考与沟通，Codex 负责写代码，你全程实时围观。',
+  p0h: '会话可管理', p0: '线程自动命名，并按 <b>leader_task_id</b> 记入账本；之后随时用 <b>codex_send</b> 续聊任意线程。',
+  p1h: '全程可见', p1: '每次执行都在 <b>Codex Desktop</b> 实时展开：顶层 Agent 的 Spec、推理、命令、diff 一目了然，随时接管。',
+  p2h: 'Hook 唤醒', p2: '<b>Codex Hooks</b> 把 Stop / PostToolUse / PermissionRequest 主动推回顶层 Agent，零轮询、不浪费上下文。',
+  works: '适用于', anymcp: '任意 MCP 客户端',
+};
+const tr = applyI18n(ZH);
+
+const PLACEHOLDER = tr('placeholder') || 'Message Claude…';
+const MSGS = [
+  { text: $('#umsg').textContent, start: 0.7, cps: LANG === 'zh' ? 12 : 24, send: 3.3 },
+  { text: $('#umsg2').textContent, start: 23.9, cps: LANG === 'zh' ? 14 : 34, send: 25.0 },
+];
+const report = $('#report'); const REPORT = report.textContent;
+const REPORT_CPS = LANG === 'zh' ? 27 : 62;
+
+const MCP = { x: 464, y: 216 }, HOOK = { x: 464, y: 456 };
+const IDLE_ICON = { x: 838, y: 318 };
+const thPoint = id => () => { const r = rect($(id)); return { x: r.l + 10, y: r.t + 16 }; };
+const comets = [
+  { t0: 5.55, d: 0.9, label: 'codex_run', color: '#f0a284', node: 'mcp', via: MCP, from: () => { const r = rect($('#card1')); return { x: r.r, y: r.t + 18 }; }, to: () => IDLE_ICON },
+  { t0: 6.15, d: 0.9, label: 'codex_run', color: '#f0a284', node: 'mcp', via: MCP, from: () => { const r = rect($('#card2')); return { x: r.r, y: r.t + 14 }; }, to: () => IDLE_ICON },
+  { t0: 15.6, d: 0.45, label: 'Stop', color: '#4ade80', node: 'hook', via: HOOK, from: thPoint('#thB'), to: () => ({ x: 404, y: 470 }) },
+  { t0: 16.3, d: 0.45, label: 'Stop', color: '#4ade80', node: 'hook', via: HOOK, from: thPoint('#thA'), to: () => ({ x: 404, y: 470 }) },
+  { t0: 25.85, d: 0.8, label: 'codex_send', color: '#f0a284', node: 'mcp', via: MCP, from: () => { const r = rect($('#card3')); return { x: r.r, y: r.t + 16 }; }, to: thPoint('#thA') },
+  { t0: 28.35, d: 0.45, label: 'Stop', color: '#4ade80', node: 'hook', via: HOOK, from: thPoint('#thA'), to: () => ({ x: 404, y: 470 }) },
+];
+// async PostToolUse telemetry: from stream item to hook node only
+$$('.item[data-post]').forEach(el => {
+  const at = +el.dataset.at + 0.35;
+  comets.push({ t0: at, d: 0.55, label: 'PostToolUse', color: '#86efac', small: true, node: 'hook', from: () => { const r = rect(el); return { x: Math.max(r.l + 18, 714), y: r.t + 10 }; }, to: () => HOOK });
+});
+
+const steps = [[[4.2, 7.4], [24.0, 30.2]], [[7.4, 15.8]], [[15.8, 18.4]]];
+const meter = [[0, 9], [3.35, 10], [5.35, 12], [6.0, 13], [16.0, 14], [16.75, 15], [18.5, 17], [25.05, 18], [25.6, 19], [28.8, 20]];
+const runs = el => (el.dataset.runs || '').split(',').filter(Boolean).map(s => s.split('-').map(Number));
+const isLive = t => (t >= 7.4 && t < 15.0) || (t >= 26.3 && t < 28.3);
+
+function render(t) {
+  renderSteps(t, steps);
+  renderInput(t, MSGS, PLACEHOLDER);
+  renderItems(t);
+  const th = $('#thinkA'), ai = $('#aIntro');
+  th.style.display = t < 4.85 ? 'block' : 'none';
+  ai.style.display = t >= 4.85 ? 'block' : 'none';
+  th.style.opacity = 0.55 + 0.45 * Math.abs(Math.sin(t * 4));
+  // streamed report
+  report.textContent = REPORT.slice(0, Math.floor(clamp((t - 18.7) * REPORT_CPS, 0, REPORT.length)));
+  $('#rlink').style.opacity = eOut(prog(t, 22.0, 0.4));
+  // jargon highlight: amber marker sweeps over Codex's terse phrases, then a tag calls it out
+  $$('.jg').forEach((el, i) => {
+    const q = eOut(prog(t, 17.0 + i * 0.22, 0.35));
+    el.style.backgroundSize = `${q * 100}% 100%`;
+    el.style.color = q > 0.5 ? '#fde68a' : '';
+  });
+  const jt = $('#jtag'), jq = eOut(prog(t, 17.0, 0.4));
+  jt.style.opacity = jq; jt.style.transform = `scale(${0.8 + 0.2 * jq})`;
+  const hq = eOut(prog(t, 18.75, 0.4)), ht = $('#htag');
+  ht.style.opacity = hq; ht.style.transform = `scale(${0.8 + 0.2 * hq})`;
+  scrollFeeds([['#lview', '#lfeed'], ['#cview', '#cfeed']]);
+  renderMeter(t, meter, [], () => (LANG === 'zh' ? '轮询 0 次' : '0 polls'));
+
+  // ---- Codex launch ----
+  const bounce = t > 6.9 && t < 7.6 ? Math.abs(Math.sin((t - 6.9) / 0.7 * Math.PI * 2)) * 14 * (1 - (t - 6.9) / 0.7) : 0;
+  $('#idleIcon').style.transform = `translateY(${-bounce}px)`;
+  const L = eOut(prog(t, 7.25, 0.55));
+  const cw = $('#codex');
+  cw.style.opacity = L;
+  cw.style.transformOrigin = '338px 258px';
+  cw.style.transform = `scale(${0.6 + 0.4 * L})`;
+  cw.style.visibility = L > 0 ? 'visible' : 'hidden';
+  $('#codexIdle').style.opacity = 1 - L;
+
+  // sidebar thread statuses: spinner while running, check once done
+  $$('.th-item .st').forEach(st => {
+    const rs = runs(st);
+    if (!rs.length) { st.innerHTML = ''; return; }
+    const cur = rs.find(([a, b]) => t >= a && t < b);
+    const lastEnd = Math.max(...rs.filter(([, b]) => t >= b).map(([, b]) => b), -1);
+    if (cur) st.innerHTML = `<svg width="14" height="14" style="transform:rotate(${(t * 400) % 360}deg)"><use href="#spin"/></svg>`;
+    else st.innerHTML = `<svg width="14" height="14" style="transform:scale(${0.6 + 0.4 * eOut(prog(t, lastEnd, .25))})"><use href="#check"/></svg>`;
+  });
+  // LIVE badge
+  const live = isLive(t);
+  const lb = $('#liveBadge');
+  $('#liveTxt').textContent = live ? 'LIVE' : 'DONE';
+  lb.style.color = live ? '#fca5a5' : '#86efac';
+  lb.style.background = live ? 'rgba(239,68,68,.12)' : 'rgba(34,197,94,.12)';
+  lb.style.borderColor = live ? 'rgba(239,68,68,.35)' : 'rgba(34,197,94,.35)';
+  $('#liveDot').style.background = live ? `rgba(239,68,68,${0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 6))})` : '#22c55e';
+  // pytest progress
+  $('#pydots').textContent = '.'.repeat(Math.floor(clamp((t - 13.55) * 14, 0, 12))).padEnd(12, ' ');
+  $('#pypass').style.visibility = t >= 14.4 ? 'visible' : 'hidden';
+
+  // window emphasis glow per phase
+  const liveGlow = Math.max(clamp(Math.min(prog(t, 7.6, .6), 1 - prog(t, 15.4, .6))), clamp(Math.min(prog(t, 26.3, .5), 1 - prog(t, 28.3, .5))));
+  glow(cw, 'rgba(34,197,94,A)', liveGlow, '#262a33');
+  const rep = clamp(Math.min(prog(t, 18.5, .5), 1 - prog(t, 23.2, .5)));
+  glow($('#leader'), 'rgba(167,139,250,A)', Math.max(rep, clamp(Math.min(prog(t, 4.3, .5), 1 - prog(t, 7.0, .5)))));
+
+  const heat = renderComets(t, comets);
+  nodeStyle($('#nodeMcp'), heat.mcp || 0, '#f0a284');
+  nodeStyle($('#nodeHook'), heat.hook || 0, '#4ade80');
+  renderCaptions(t);
+  renderEnd(t, 30.2, DURATION);
+}
+boot(DURATION, render);
+</script>
+</body>
+</html>

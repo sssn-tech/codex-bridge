@@ -1,0 +1,361 @@
+<!doctype html>
+<!--
+  codex-bridge README demo, part 1/2: WITHOUT codex-bridge.
+  The Leader shells out to `codex exec`, which shows three problems:
+    ① sessions are fire-and-forget (nobody tracks them, can't resume)
+    ② the developer can't see agent-to-agent messages or Codex's trajectory
+    ③ the Leader can't tell when Codex is done, so it polls and floods its context
+  See common.js for how the timeline is rendered.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>codex-bridge demo · without</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=block" rel="stylesheet">
+<link rel="stylesheet" href="common.css">
+<style>
+  /* shell "rail" between Leader and Codex: no bridge, just a dashed pipe */
+  #rail { position: absolute; left: 440px; top: 96px; width: 48px; height: 470px; }
+  #rail .rail { position: absolute; left: 23px; top: 0; bottom: 0; width: 0; border-left: 2px dashed #2a3040; }
+  #rail .name { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%) rotate(-90deg); white-space: nowrap; font-family: var(--mono); font-size: 10.5px; letter-spacing: 1.5px; color: #59627a; background: var(--bg); padding: 4px 8px; }
+
+  /* Codex Desktop: top-right, shorter */
+  #codex { height: 300px; }
+  #bbox { position: absolute; inset: 0; overflow: hidden; }
+  #ghost { position: absolute; left: 22px; right: 22px; top: 0; font-family: var(--mono); font-size: 11px; line-height: 1.9; color: #8a93a6; filter: blur(4.5px); }
+  #ghost .g1 { color: #86efac; } #ghost .g2 { color: #fca5a5; } #ghost .g3 { color: #e6e8ee; }
+  #bveil { position: absolute; inset: 0; background: radial-gradient(260px 160px at 50% 50%, rgba(17,19,23,.92), rgba(17,19,23,.55)); }
+  #bmsg { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+  #bmsg .ic { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: #1a1d24; border: 1px solid #2a2f3a; color: #8a93a6; margin-bottom: 6px; }
+  #bmsg .h { font-size: 14px; font-weight: 600; color: #e6e8ee; }
+  #bmsg .s { font-size: 12.5px; color: #8a93a6; }
+  #bmsg .m { font-family: var(--mono); font-size: 10.5px; color: #59627a; margin-top: 4px; }
+  #bempty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12.5px; color: #59627a; }
+  .q { position: absolute; font-family: var(--mono); font-weight: 700; color: #fca5a5; font-size: 22px; }
+  #devq { position: absolute; right: 14px; top: 12px; display: flex; align-items: center; gap: 8px; padding: 7px 12px 7px 7px; border-radius: 12px; background: #1d1416; border: 1px solid rgba(239,68,68,.45); font-size: 12px; color: #fecaca; white-space: nowrap; }
+  #devq .av { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: rgba(239,68,68,.2); color: #fca5a5; }
+
+  /* ~/.codex/sessions panel: bottom-right */
+  #sess { left: 500px; top: 376px; width: 676px; height: 220px; background: #0e1014; box-shadow: 0 24px 60px rgba(0,0,0,.5), 0 0 0 1px #262a33; }
+  #sess .titlebar { height: 34px; background: #0a0b0e; border-bottom: 1px solid #1d2026; gap: 10px; }
+  #sess .titlebar .dots i { background: #2c2f37; }
+  #sess .path { font-family: var(--mono); font-size: 11.5px; color: #c9ced9; display: flex; align-items: center; gap: 7px; }
+  #sess .cnt { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: #fca5a5; background: rgba(239,68,68,.10); border: 1px solid rgba(239,68,68,.3); padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+  #srows { padding: 6px 12px; font-family: var(--mono); font-size: 10.8px; }
+  .srow { display: grid; grid-template-columns: 318px 54px 1fr 66px; align-items: center; height: 24px; padding: 0 8px; border-radius: 6px; color: #8a93a6; white-space: nowrap; }
+  .srow.hd { color: #59627a; font-size: 10px; letter-spacing: .6px; text-transform: uppercase; font-family: var(--sans); font-weight: 700; }
+  .srow .src { color: #6b7385; }
+  .srow .ttl { color: #59627a; font-style: italic; font-family: var(--sans); font-size: 11px; }
+  .srow .own { color: #f87171; font-weight: 700; text-align: center; }
+  .srow.new { background: rgba(239,68,68,.0); }
+  #callout { position: absolute; left: 556px; top: 561px; padding: 6px 11px; border-radius: 10px; background: #1d1416; border: 1px solid rgba(239,68,68,.5); color: #fecaca; font-size: 12px; white-space: nowrap; }
+  #callout::before { content: ""; position: absolute; left: 22px; top: -6px; width: 10px; height: 10px; background: #1d1416; border-left: 1px solid rgba(239,68,68,.5); border-top: 1px solid rgba(239,68,68,.5); transform: rotate(45deg); }
+
+  /* polling cards in the Leader */
+  .poll { border: 1px solid #ecd9d3; background: #fff; border-radius: 10px; overflow: hidden; }
+  .poll .ph { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: #faf3f0; font-size: 11.5px; color: #6f6a5b; white-space: nowrap; }
+  .poll .ph .fn { font-family: var(--mono); font-weight: 700; color: #29261b; }
+  .poll .ph .cost { margin-left: auto; font-family: var(--mono); font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 99px; background: #fde8e8; color: #b42318; }
+  .poll .pb { padding: 6px 10px; font-family: var(--mono); font-size: 10.4px; line-height: 1.55; color: #8a8473; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .poll .pb .run { color: #b4532f; font-weight: 700; }
+  .poll .pb .ex { color: #2f7d4f; font-weight: 700; }
+  .waiting { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: #8a8473; padding: 7px 10px; border: 1px dashed #e2c9c0; border-radius: 9px; background: #fdf7f4; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <!-- header -->
+  <div id="header">
+    <div class="brand"><svg width="20" height="20"><use href="#codexicon"/></svg>codex-bridge <span class="mode bad" data-k="mode">WITHOUT codex-bridge</span></div>
+    <div class="steps bad">
+      <div class="step"><b>1</b><span data-k="step0">Fire &amp; forget</span></div>
+      <div class="step"><b>2</b><span data-k="step1">Black box</span></div>
+      <div class="step"><b>3</b><span data-k="step2">Blind polling</span></div>
+    </div>
+  </div>
+
+  <!-- Leader agent window -->
+  <div class="win" id="leader">
+    <div class="titlebar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="seg">
+        <span class="on"><svg width="14" height="14"><use href="#claude"/></svg>Claude</span>
+        <span><svg width="13" height="13"><use href="#gemini"/></svg>Gemini</span>
+      </div>
+      <div class="seg-label" data-k="leader">LEADER</div>
+    </div>
+    <div id="lview"><div id="lfeed">
+      <div class="item history" data-at="-1"><div class="in">
+        <div class="daysep" data-k="yday">Yesterday</div>
+      </div></div>
+      <div class="item history" data-at="-1"><div class="in">
+        <div class="ubub" data-k="hmsg">Fix the login page styles</div>
+      </div></div>
+      <div class="item history" data-at="-1"><div class="in">
+        <div class="who"><svg width="16" height="16"><use href="#claude"/></svg>Claude</div>
+        <div class="atext" data-k="hrep">Done — ran it through <span class="mono" style="font-size:12px">codex exec</span>.</div>
+      </div></div>
+      <div class="item" data-at="3.15"><div class="in">
+        <div class="ubub" data-k="umsg">Continue yesterday's Codex session: add JWT login to the API</div>
+      </div></div>
+      <div class="item" data-at="3.7"><div class="in">
+        <div class="who"><svg width="16" height="16"><use href="#claude"/></svg>Claude</div>
+        <div class="thinking" id="thinkA" style="display:none" data-k="thinking">Looking for yesterday's Codex session…</div>
+        <div class="atext" id="aIntro" data-k="intro">I didn't keep yesterday's Codex session, so I can't resume it. I'll start a fresh <span class="mono" style="font-size:12px">codex exec</span> and re-explain the background.</div>
+      </div></div>
+      <div class="item" data-at="5.0"><div class="in">
+        <div class="tcard" id="card1">
+          <div class="th"><svg width="13" height="13"><use href="#term"/></svg><span class="fn">Bash</span><span>· run_in_background</span><span class="pill" data-k="newsess">new session</span></div>
+          <div class="tb">codex exec --full-auto <span class="hid">"$(cat /tmp/prompt-8f2a.md)"</span><br><span class="dim">&nbsp;&nbsp;&gt; /tmp/codex-1.log 2&gt;&amp;1 &amp;</span></div>
+        </div>
+      </div></div>
+      <div class="item" data-at="6.0"><div class="in">
+        <div class="tcard mini" id="card2">
+          <div class="th"><svg width="13" height="13"><use href="#term"/></svg><span class="fn">Bash</span><span class="mono" style="font-size:10.5px">codex exec "Fix flaky tests" &amp;</span><span class="pill" data-k="newsess">new session</span></div>
+        </div>
+      </div></div>
+      <div class="item" data-at="8.7" data-until="13.6"><div class="in">
+        <div class="waiting"><svg id="wspin" width="13" height="13"><use href="#spinl"/></svg><span data-k="waiting">codex exec running… all I have is a PID and a log file</span></div>
+      </div></div>
+      <div class="item" data-at="13.8"><div class="in"><div class="poll">
+        <div class="ph"><svg width="13" height="13"><use href="#term"/></svg><span class="fn">Bash</span><span class="mono" style="font-size:10.5px">sleep 30; tail codex-1.log</span><span class="cost">+3.1k tok</span></div>
+        <div class="pb">…thinking: need issue+verify; check where session mid… <span class="run">running</span></div>
+      </div></div></div>
+      <div class="item" data-at="14.9"><div class="in"><div class="poll">
+        <div class="ph"><svg width="13" height="13"><use href="#term"/></svg><span class="fn">Bash</span><span class="mono" style="font-size:10.5px">sleep 30; tail codex-1.log</span><span class="cost">+3.4k tok</span></div>
+        <div class="pb">…exec rg -n "session|auth" src/ · src/app.py:14: app.inc… <span class="run">running</span></div>
+      </div></div></div>
+      <div class="item" data-at="16.0"><div class="in"><div class="poll">
+        <div class="ph"><svg width="13" height="13"><use href="#term"/></svg><span class="fn">Bash</span><span class="mono" style="font-size:10.5px">sleep 30; tail codex-1.log</span><span class="cost">+4.2k tok</span></div>
+        <div class="pb">…apply_patch src/auth/jwt.py · +def issue_token(sub: s… <span class="run">running</span></div>
+      </div></div></div>
+      <div class="item" data-at="17.1"><div class="in"><div class="poll">
+        <div class="ph"><svg width="13" height="13"><use href="#term"/></svg><span class="fn">Bash</span><span class="mono" style="font-size:10.5px">sleep 30; tail codex-2.log</span><span class="cost">+3.8k tok</span></div>
+        <div class="pb">…exec pytest -q tests/ · ..F...F.... 2 failed, 17 pas… <span class="run">running</span></div>
+      </div></div></div>
+      <div class="item" data-at="18.2"><div class="in"><div class="poll">
+        <div class="ph"><svg width="13" height="13"><use href="#term"/></svg><span class="fn">Bash</span><span class="mono" style="font-size:10.5px">sleep 30; tail codex-1.log</span><span class="cost">+2.9k tok</span></div>
+        <div class="pb">…12 passed in 1.84s · tokens used: 48,213 · <span class="ex">exit 0</span></div>
+      </div></div></div>
+      <div class="item" data-at="19.3"><div class="in">
+        <div class="who"><svg width="16" height="16"><use href="#claude"/></svg>Claude</div>
+        <div class="atext" data-k="final">Looks done? The log says "12 passed", but I can't tell which files changed or why — I'd have to dig through the log again…</div>
+      </div></div>
+    </div></div>
+    <div id="ctx"><span class="lbl" data-k="ctx">Context</span><div class="bar"><i></i></div><span class="pct">0%</span><span class="polls"></span></div>
+    <div id="linput"><span id="ltext"></span><span class="send"><svg width="14" height="14" viewBox="0 0 16 16"><path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+  </div>
+
+  <!-- shell pipe -->
+  <div id="rail"><div class="rail"></div><div class="name">shell · codex exec</div></div>
+
+  <!-- Codex Desktop window: open, but empty -->
+  <div class="win" id="codex">
+    <div class="titlebar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="ctitle"><svg width="16" height="16"><use href="#codexicon"/></svg>Codex Desktop</div>
+      <div class="cproj">~/code/api-server</div>
+    </div>
+    <div id="cside">
+      <div class="newt"><span style="font-size:14px;line-height:1">+</span> New thread</div>
+      <div class="sect">api-server</div>
+      <div class="th-item old"><span class="st"></span><div>Refactor settings loader</div></div>
+      <div class="th-item old"><span class="st"></span><div>Bump httpx to 0.28</div></div>
+      <div class="th-ghost" data-k="ghost">codex exec sessions never show up here</div>
+    </div>
+    <div id="cmain">
+      <div id="bempty" data-k="empty">No thread selected</div>
+      <div id="bbox">
+        <div id="ghost">
+          <div class="g3">GOAL Bearer-JWT on /api/*, HS256, 15m exp · SCOPE src/auth/**</div>
+          <div>thinking: need issue+verify; check where session middleware hooks</div>
+          <div class="g3">$ rg -n "session|auth" src/</div>
+          <div>src/app.py:14:  app.include_router(api)</div>
+          <div class="g3">edited src/auth/jwt.py  +48 −0</div>
+          <div class="g1">+ def issue_token(sub: str) -&gt; str:</div>
+          <div class="g1">+     claims = {"sub": sub, "exp": now() + TTL}</div>
+          <div class="g2">- app.include_router(api)</div>
+          <div class="g1">+ app.include_router(api, dependencies=[...])</div>
+          <div class="g3">$ pytest -q tests/auth</div>
+          <div>............ 12 passed in 1.84s</div>
+          <div>thinking: flaky tests share one sqlite db; isolate per test</div>
+          <div class="g3">edited tests/conftest.py  +14 −3</div>
+          <div class="g1">+ @pytest.fixture(autouse=True)</div>
+          <div class="g1">+ def db(tmp_path): ...</div>
+        </div>
+        <div id="bveil"></div>
+        <div id="bmsg">
+          <div class="ic"><svg width="24" height="24"><use href="#eyeoff"/></svg></div>
+          <div class="h" data-k="bh">Codex is running in the background…</div>
+          <div class="s" data-k="bs">…but there is nothing to watch here</div>
+          <div class="m" data-k="bm">source="exec" · hidden from the sidebar</div>
+        </div>
+        <div id="devq"><span class="av"><svg width="13" height="13"><use href="#eye"/></svg></span><span data-k="devq">You: what are they saying to each other? What is Codex doing?</span></div>
+        <span class="q" id="q1" style="left:70px;top:70px">?</span>
+        <span class="q" id="q2" style="left:400px;top:190px">?</span>
+        <span class="q" id="q3" style="left:120px;top:200px">?</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ~/.codex/sessions -->
+  <div class="win" id="sess">
+    <div class="titlebar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <span class="path"><svg width="13" height="13" style="color:#8a93a6"><use href="#layers"/></svg>~/.codex/sessions/</span>
+      <span class="cnt" id="scount"></span>
+    </div>
+    <div id="srows">
+      <div class="srow hd"><span data-k="c0">Session file</span><span data-k="c1">Source</span><span data-k="c2">Title</span><span data-k="c3">Task</span></div>
+      <div class="srow"><span>rollout-2026-11-28T10-02-…-0198c2.jsonl</span><span class="src">exec</span><span class="ttl" data-k="untitled">(untitled)</span><span class="own">?</span></div>
+      <div class="srow"><span>rollout-2026-11-29T16-40-…-0199a7.jsonl</span><span class="src">exec</span><span class="ttl" data-k="untitled">(untitled)</span><span class="own">?</span></div>
+      <div class="srow"><span>rollout-2026-11-29T21-13-…-0199e1.jsonl</span><span class="src">exec</span><span class="ttl" data-k="untitled">(untitled)</span><span class="own">?</span></div>
+      <div class="srow new" id="srow4" data-at="5.65"><span>rollout-2026-11-30T14-05-…-019a3f.jsonl</span><span class="src">exec</span><span class="ttl" data-k="untitled">(untitled)</span><span class="own">?</span></div>
+      <div class="srow new" id="srow5" data-at="6.6"><span>rollout-2026-11-30T14-05-…-019a40.jsonl</span><span class="src">exec</span><span class="ttl" data-k="untitled">(untitled)</span><span class="own">?</span></div>
+    </div>
+  </div>
+  <div id="callout" data-k="callout">Which one was yesterday's? 🤷</div>
+
+  <!-- comet overlay -->
+  <svg id="fx" width="1200" height="675" viewBox="0 0 1200 675">
+    <defs><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+    <g id="comets"></g>
+  </svg>
+
+  <!-- captions -->
+  <div id="caption">
+    <div class="cap" data-from="0" data-to="3.2"><span class="tag ask" data-k="tag0">ASK</span><span data-k="cap0">Without a bridge, the Leader can still call Codex: it shells out to <em>codex exec</em></span></div>
+    <div class="cap bad" data-from="3.2" data-to="8.6"><span class="tag bad" data-k="tag1">PROBLEM 1</span><span data-k="cap1"><em>Fire &amp; forget:</em> every codex exec is a new, untracked session → can't resume or trace it</span></div>
+    <div class="cap bad" data-from="8.6" data-to="13.6"><span class="tag bad" data-k="tag2">PROBLEM 2</span><span data-k="cap2"><em>Black box:</em> you only see the Leader, not what the agents send each other or what Codex does</span></div>
+    <div class="cap bad" data-from="13.6" data-to="21.2"><span class="tag bad" data-k="tag3">PROBLEM 3</span><span data-k="cap3"><em>Blind polling:</em> the Leader can't tell when Codex is done, so it polls and floods its context</span></div>
+  </div>
+
+  <!-- end card -->
+  <div id="endcard">
+    <h1><span class="mode bad" style="font-size:15px;padding:6px 12px">WITHOUT</span>codex-bridge</h1>
+    <div class="sub" data-k="sub">It works, but Codex becomes a disposable black-box tool.</div>
+    <div class="pillars">
+      <div class="pillar bad"><div class="ico" style="background:rgba(239,68,68,.14);color:#fca5a5"><svg width="22" height="22"><use href="#layers"/></svg></div>
+        <h3><span class="n">1</span><span data-k="p0h">Messy sessions</span></h3><p data-k="p0">Every <b>codex exec</b> starts a new session with no title and no owning task. Nothing to resume, nothing to trace.</p></div>
+      <div class="pillar bad"><div class="ico" style="background:rgba(239,68,68,.14);color:#fca5a5"><svg width="22" height="22"><use href="#eyeoff"/></svg></div>
+        <h3><span class="n">2</span><span data-k="p1h">Invisible to you</span></h3><p data-k="p1">exec sessions never reach <b>Codex Desktop</b>. You can't see the agents' messages or Codex's trajectory.</p></div>
+      <div class="pillar bad"><div class="ico" style="background:rgba(239,68,68,.14);color:#fca5a5"><svg width="22" height="22"><use href="#loop"/></svg></div>
+        <h3><span class="n">3</span><span data-k="p2h">Blind polling</span></h3><p data-k="p2">The Leader can't tell when Codex finishes, so it keeps <b>tailing logs</b> and burns its context window.</p></div>
+    </div>
+    <div class="next endx"><span data-k="next">Next: <b>with codex-bridge</b>, each problem is solved</span> →</div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+const DURATION = 25.5;  // story seconds (played back at SPEED x)
+const ZH = {
+  mode: '未使用 codex-bridge',
+  step0: '随用随弃', step1: '黑盒', step2: '盲目轮询',
+  leader: '顶层 Agent',
+  yday: '昨天',
+  hmsg: '修一下登录页的样式',
+  hrep: '改好了，用 <span class="mono" style="font-size:12px">codex exec</span> 跑的。',
+  umsg: '接着昨天 Codex 那个会话，给 API 加上 JWT 登录',
+  placeholder: '给 Claude 发消息…',
+  thinking: '在找昨天的 Codex 会话…',
+  intro: '昨天的 Codex 会话我没记下来，接不上了。只能重新开一个 <span class="mono" style="font-size:12px">codex exec</span>，再把背景交代一遍。',
+  newsess: '新会话',
+  waiting: 'codex exec 运行中…手里只有一个 PID 和一份日志',
+  final: '应该是做完了？日志里写着 “12 passed”，但具体改了哪些文件、为什么这么改，我还得再翻一遍日志……',
+  ctx: '上下文',
+  ghost: 'codex exec 的会话不会出现在这里',
+  empty: '未选择线程',
+  bh: 'Codex 正在后台运行…',
+  bs: '…但这里什么也看不到',
+  bm: 'source="exec" · 不显示在侧边栏',
+  devq: '你：它们之间在传什么？Codex 到底在干嘛？',
+  c0: '会话文件', c1: '来源', c2: '标题', c3: '所属任务',
+  untitled: '（无标题）',
+  callout: '哪个是昨天那个？🤷',
+  tag0: '起点', cap0: '没有 bridge 也能调用 Codex：顶层 Agent 直接在 shell 里跑 <em>codex exec</em>',
+  tag1: '问题 ①', cap1: '<em>随用随弃：</em>每次 codex exec 都是没人记账的新会话 → 无法续聊、无从追溯',
+  tag2: '问题 ②', cap2: '<em>开发者不可见：</em>只能看顶层 Agent，看不到 Agent 间传了什么，更看不到 Codex 轨迹',
+  tag3: '问题 ③', cap3: '<em>对执行无感知：</em>顶层 Agent 不知道何时完成，只能反复轮询，日志灌满上下文',
+  sub: '能用，但 Codex 沦为随用随弃的黑盒工具。',
+  p0h: '会话混乱', p0: '每次 <b>codex exec</b> 都新开会话：没有标题、没有归属任务，无法续聊，也无从追溯。',
+  p1h: '开发者不可见', p1: 'exec 会话不进 <b>Codex Desktop</b>：Agent 之间传了什么、Codex 做了什么，你都看不到。',
+  p2h: '盲目轮询', p2: '顶层 Agent 不知道 Codex 何时完成，只能反复 <b>tail 日志</b>，白白烧掉上下文。',
+  next: '下一张：<b>with codex-bridge</b>，问题被逐一解决',
+};
+const tr = applyI18n(ZH);
+
+const USER_MSG = $('.item[data-at="3.15"] .ubub').textContent;
+const PLACEHOLDER = tr('placeholder') || 'Message Claude…';
+const POLLS = [13.8, 14.9, 16.0, 17.1, 18.2];
+
+// Leader → shell → black box; polls go out and the log comes back
+const LEADER_R = () => ({ x: 430, y: 470 });
+const BOX = { x: 790, y: 210 };
+const comets = [
+  { t0: 5.25, d: 0.9, label: 'codex exec', color: '#9aa3b5', from: () => { const r = rect($('#card1')); return { x: r.r, y: r.t + 16 }; }, to: () => BOX },
+  { t0: 6.2, d: 0.9, label: 'codex exec', color: '#9aa3b5', from: () => { const r = rect($('#card2')); return { x: r.r, y: r.t + 14 }; }, to: () => BOX },
+];
+POLLS.forEach(tp => {
+  comets.push({ t0: tp - 0.1, d: 0.45, label: 'tail', color: '#9aa3b5', small: true, from: LEADER_R, to: () => BOX });
+  comets.push({ t0: tp + 0.35, d: 0.5, label: LANG === 'zh' ? '+400 行日志' : '+400 log lines', color: '#f87171', from: () => BOX, to: () => ({ x: 430, y: 500 }) });
+});
+
+const steps = [[[3.2, 8.6]], [[8.6, 13.6]], [[13.6, 21.2]]];
+const meter = [[0, 21], [3.2, 24], [5.0, 31], [6.0, 34], [13.8, 43], [14.9, 52], [16.0, 63], [17.1, 72], [18.2, 80], [19.3, 83]];
+
+function render(t) {
+  renderSteps(t, steps);
+  renderInput(t, [{ text: USER_MSG, start: 0.6, cps: LANG === 'zh' ? 12 : 24, send: 3.1 }], PLACEHOLDER);
+  renderItems(t);
+  const th = $('#thinkA'), ai = $('#aIntro');
+  th.style.display = t < 4.4 ? 'block' : 'none';
+  ai.style.display = t >= 4.4 ? 'block' : 'none';
+  th.style.opacity = 0.55 + 0.45 * Math.abs(Math.sin(t * 4));
+  $('#wspin').style.transform = `rotate(${(t * 400) % 360}deg)`;
+  scrollFeeds([['#lview', '#lfeed']]);
+  renderMeter(t, meter, POLLS, n => LANG === 'zh' ? `轮询 ${n} 次` : `${n} polls`);
+
+  // ---- Codex Desktop: empty → black box while exec runs ----
+  const run = eOut(prog(t, 5.9, 0.6));
+  $('#bempty').style.opacity = 1 - run;
+  $('#bbox').style.opacity = run;
+  const gh = $('#ghost');
+  // advance one line at a time (keeps the GIF small: the blurred area only changes on each step)
+  const lines = gh.children.length, step = Math.floor(Math.max(0, t - 5.9) * 1.2) % Math.ceil(lines * 0.55);
+  gh.style.transform = `translateY(${-step * 20.9}px)`;
+  const s2 = clamp(Math.min(prog(t, 8.8, .5), 1 - prog(t, 13.4, .4)));
+  const dq = $('#devq'); dq.style.opacity = s2; dq.style.transform = `translateY(${(1 - s2) * -6}px)`;
+  ['#q1', '#q2', '#q3'].forEach((s, i) => {
+    const ph = t * 2.2 + i * 2.1;
+    $(s).style.opacity = s2 * (0.35 + 0.45 * Math.abs(Math.sin(ph)));
+    $(s).style.transform = `translateY(${Math.sin(ph) * 5}px)`;
+  });
+  glow($('#codex'), 'rgba(239,68,68,A)', s2, '#262a33');
+
+  // ---- ~/.codex/sessions: orphan rollouts pile up ----
+  let n = 3;
+  $$('.srow.new').forEach(r => {
+    const q = eOut(prog(t, +r.dataset.at, 0.35));
+    if (t >= +r.dataset.at) n++;
+    r.style.opacity = q;
+    r.style.transform = `translateX(${(1 - q) * 14}px)`;
+    const flash = Math.max(0, 1 - Math.abs(t - +r.dataset.at - 0.5) / 1.2);
+    r.style.background = `rgba(239,68,68,${0.16 * flash})`;
+  });
+  $('#scount').textContent = LANG === 'zh' ? `${n} 个会话 · 0 个关联任务` : `${n} sessions · 0 linked to a task`;
+  const s1 = clamp(Math.min(prog(t, 3.9, .5), 1 - prog(t, 8.4, .4)));
+  glow($('#sess'), 'rgba(239,68,68,A)', s1, '#262a33');
+  const co = $('#callout'); co.style.opacity = s1; co.style.transform = `translateY(${(1 - s1) * 6}px)`;
+  // Leader glow while it is polling
+  glow($('#leader'), 'rgba(239,68,68,A)', clamp(Math.min(prog(t, 13.8, .5), 1 - prog(t, 20.6, .5))));
+
+  renderComets(t, comets);
+  renderCaptions(t);
+  renderEnd(t, 21.2, DURATION);
+}
+boot(DURATION, render);
+</script>
+</body>
+</html>

@@ -7,40 +7,47 @@
 
 > 把 OpenAI Codex（CLI + Desktop）变成**任意顶层 Agent 都能自由编排、人类可以在 Codex Desktop 实时围观轨迹**的通用 Executor / Sub-Agent。顶层 Agent 可以是 Antigravity、Claude Code、Cursor、Gemini CLI 或你自己写的 Agent。基于零依赖的 **MCP + Skill + Codex Hooks** 实现。
 
+如果你**不想直接和 Codex 打交道，但很欣赏 Codex 的代码实现能力**，`codex-bridge` 就是为你准备的：顶层 Agent 负责理解需求、写 Spec、用人话汇报，Codex 负责执行。
+
+## 不用 codex-bridge：能调用，但 Codex 是个黑盒
+
 <p align="center">
-  <img src="assets/demo-zh.gif" alt="codex-bridge 演示：用户向 Claude 提需求，Claude 写出精确 Spec 并拉起 Codex Desktop 作为实时 sub-agent 执行，Codex 通过 Hook 回传结果，Claude 再用人话向用户汇报" width="100%">
+  <img src="assets/without-bridge-zh.gif" alt="不用 codex-bridge 的演示：顶层 Agent 用 codex exec 调用 Codex，接不上昨天的会话只能新开；Codex Desktop 里什么也看不到；顶层 Agent 反复 tail 日志轮询，上下文占用一路涨到 80% 以上" width="100%">
 </p>
 
-**动图里发生了什么：**
+顶层 Agent 本来就能调用 Codex，通常是在 shell 里跑一条 `codex exec`。但这样做，Codex 只是一个**随用随弃的一次性黑盒工具**，会碰到三个问题：
 
-1. **你用大白话向顶层 Agent 提需求**（Claude Code、Gemini CLI 等）。
-2. **顶层 Agent 把需求写成精确的 Spec**（目标、范围、禁止改动的部分、验收命令、停止条件），通过 MCP `codex_run` 派发出去。
-3. **Codex Desktop 被拉起，作为实时 sub-agent 执行。** 每一步推理、命令和 diff 都实时可见，你随时可以接管、引导。
-4. **Codex Hooks 回调。** `Stop` / `PostToolUse` / `PermissionRequest` 事件唤醒顶层 Agent，不需要轮询。
-5. **顶层 Agent 用人话汇报。** Codex 的黑话（动图中用琥珀色高亮）留在幕后；汇报里附带 `codex://threads/<id>` 链接，可以直接跳到完整轨迹。
+1. **顶层 Agent 随用随弃，Codex 会话一团乱。** 每次 `codex exec` 都新开一个会话，没有标题，也不归属任何任务，顶层 Agent 也不会替你记住它们。想“接着上次那个会话”继续改，只能再开一个，把背景重新交代一遍。
+2. **开发者看不见。** `codex exec` 的会话不会出现在 Codex Desktop 里（`source="exec"`）。你只能盯着顶层 Agent：它给 Codex 发了什么 prompt（常常藏在临时文件里），Codex 每一步怎么想、跑了什么命令、改了哪些文件，你都看不到。
+3. **顶层 Agent 对执行无感知。** 它不知道 Codex 什么时候跑完，只能 `sleep` + `tail` 日志反复轮询，每一轮都把几百行日志塞进自己的上下文。
 
-### 适合谁？
+## 用了 codex-bridge：三个问题逐一解决
 
-如果你**不想直接和 Codex 打交道，但很欣赏 Codex 的代码实现能力**，`codex-bridge` 就是为你准备的。
+<p align="center">
+  <img src="assets/with-bridge-zh.gif" alt="使用 codex-bridge 的演示：顶层 Agent 通过 codex_run 派发两份 Spec，线程按 leader_task_id 命名并记入账本；Codex Desktop 实时展示 Spec、推理、命令和 diff；顶层 Agent 空闲等待，由 Stop Hook 唤醒后用人话汇报；之后用 codex_send 在同一线程里续聊" width="100%">
+</p>
 
-诚然，直接用 Gemini CLI 或 Claude Code 也能调用 Codex（通常是跑一条 `codex exec` 命令），但那种做法基本把 Codex 当成了**随用随弃的一次性黑盒工具**：
-- 执行过程中的 session 对开发者完全不可见（不会出现在 Codex Desktop 里，只能干等最后一段文本）；
-- 会话无法统一管理、很难回溯和续聊（Gemini 和 Claude Code 也不会专门替你长期记忆这些 Codex 会话）。
+同样的需求，这次顶层 Agent 通过 MCP 调用 Codex：
 
-`codex-bridge` 把 Codex 升级为**可实时围观、可审批、可追溯、可随时接管**的常驻子 Agent。
+| | 不用 codex-bridge | 用 codex-bridge |
+| :--- | :--- | :--- |
+| **① 会话管理** | 每次 `codex exec` 都是新会话：无标题、无归属，无法续聊 | `codex_run` 按 `leader_task_id` 把线程记入 SQLite 账本，线程自动命名为 `[Leader/<task>] …` 并归到对应项目；之后用 `codex_send` 在**同一线程**里续聊，不用重新交代背景 |
+| **② 可见性** | 会话不进 Codex Desktop，Agent 之间传了什么、Codex 做了什么都看不到 | 默认的 `desktop_live` 模式在 Codex Desktop 里实时展示整个过程：顶层 Agent 发来的 Spec、推理、命令、diff 都看得见，你随时可以接管、引导 |
+| **③ 执行感知** | 只能反复轮询日志，白白消耗上下文 | Codex Hooks（`Stop` / `PostToolUse` / `PermissionRequest`）主动唤醒顶层 Agent；等待期间不轮询，也不占上下文 |
 
-### 项目亮点
+动图里还有一个细节：Codex 的回复满是黑话（琥珀色高亮），顶层 Agent 会把它翻译成人话再汇报，并附上 `codex://threads/<id>` 链接，点开就是完整轨迹。
+
+### 其他亮点
 
 | | |
 | :--- | :--- |
-| 👀 **实时可见** | Codex 在 **Codex Desktop** 里运行，而不是藏起来的 `codex exec` 任务。执行过程中完整轨迹都看得见，没有写锁冲突。 |
-| 🔁 **Hook 驱动的协作** | MCP 向下派发任务，Codex Hooks 向上推送事件。顶层 Agent 和 Codex 靠事件协作，你在 Desktop 里手动接着跑的线程也能回传。 |
-| 🧭 **Plan Mode 与顶层 Agent 审批** | 支持原生 Plan Mode（`collaboration_mode="plan"` / `approved_plan`）先规划再实施，并支持**顶层 Agent 审批**（`leader_approval=true`），无论是 `desktop_live`（同步 `PermissionRequest` Hook）还是 `headless_rpc`，高危命令与文件修改都可先交由顶层 Agent 审阅放行。 |
+| 🧭 **Plan Mode 与顶层 Agent 审批** | 支持原生 Plan Mode（`collaboration_mode="plan"` / `approved_plan`）先规划再实施，并支持**顶层 Agent 审批**（`leader_approval=true`）。无论是 `desktop_live`（同步 `PermissionRequest` Hook）还是 `headless_rpc`，高危命令和文件修改都可以先交给顶层 Agent 审阅放行。 |
 | 🧠 **各司其职** | Codex 执行力很强，但**对提示词敏感**，回复也满是黑话。顶层 Agent 负责理清需求、写 Spec，再**把结果翻译成人话**。 |
+| 🪶 **零依赖** | 只用 Python 3.9+ 标准库，不需要 `pip install`；任意 MCP 客户端都能接入（Antigravity、Claude Code、Cursor、Gemini CLI 等）。 |
 
 ---
 
-## 为什么需要 `codex-bridge`？
+## 工作原理
 
 普通的 `codex exec` 运行不会出现在 Codex Desktop 的侧边栏里（`source="exec"`）；而如果通过外部 `app-server` 直接驱动一个活跃线程，又会持有独占写锁（`~/.codex/thread-writer-locks/*.lock`），导致 Codex Desktop 提示 *"This is open in another app"*。
 
@@ -152,7 +159,7 @@ python3 src/codex_bridge/cli.py events --ack
 codex-bridge/
 ├── install.py                         # 通用一键安装器（Antigravity、Claude Code、Cursor、Gemini CLI、Codex Hooks）
 ├── pyproject.toml                     # 零依赖 Python 3.9+ 包
-├── assets/demo-{zh,en}.gif            # README 演示动图（分镜与渲染脚本在 assets/demo/）
+├── assets/{without,with}-bridge-{zh,en}.gif  # README 演示动图（分镜与渲染脚本在 assets/demo/，运行 build.sh 重新生成）
 ├── configs/                           # MCP 与 Codex Hooks 的 JSON 配置示例
 ├── skills/codex-leader/               # 通用顶层 Agent Skill 及参考文档
 ├── src/codex_bridge/
