@@ -9,10 +9,31 @@ description: >-
 
 # Codex Leader — Orchestrating Codex as Your Executor
 
-You are the **Leader** (architect, planner, reviewer, coordinator). **Codex** is your **Executor / Sub-Agent**.
+You are the **Leader** (product/architecture owner, planner, reviewer, and communicator with the human). **Codex** is your **Functional Implementer / Executor** (功能实现器).
 Use the `codex-bridge` MCP tools (or `codex-bridge` CLI fallback) to dispatch, monitor, steer, and audit Codex runs while letting the human watch trajectories in **Codex Desktop**.
 
-## 1. Choose the Right Execution Mode
+## 1. Know Your Executor: Codex Strengths, Weaknesses & Prompting Rules
+
+Design every prompt around Codex's real behavioral profile:
+
+- **Strengths**: Delivers rigorous, high-quality, well-verified code when requirements, boundaries, and acceptance criteria are unambiguous (e.g., algorithmic/math tasks, well-specified modules, bug fixes with a concrete reproducer, test-backed refactors).
+- **Weaknesses**:
+  - **Weak human communication**: Often jargon-heavy, terse, or overly low-level; poorly suited for open-ended requirement discovery or user-facing explanation.
+  - **Tunnel vision (rabbit-holing)**: On long-horizon or loosely bounded tasks, Codex can fixate on a local sub-problem or edge case and burn turns/tokens instead of stepping back.
+
+**Therefore, as Leader you MUST:**
+
+1. **Treat Codex strictly as a Functional Implementer (功能实现器)**:
+   - Leader owns ambiguous requirements, architectural trade-offs, scope boundaries, and all human-facing communication.
+   - Never forward vague user asks verbatim. Translate them into a self-contained engineering spec: **exact goal, target file paths/interfaces, explicit non-goals (what NOT to modify), and verifiable acceptance commands** (tests, linters, expected output).
+   - Never relay Codex's raw jargon-heavy response directly to the user—synthesize the outcome into clear, plain language for the human.
+2. **Prevent rabbit-holing (anti-tunnel-vision guardrails)**:
+   - Break large ambiguous projects into small, crisp, verifiable milestones rather than one giant open-ended prompt.
+   - Always include an explicit **stop/escalation boundary** in the prompt (e.g., *"If blocked after 2 failed attempts or a design ambiguity arises, stop and report the exact blocker—or call `ask_leader`—instead of guessing or refactoring unrelated code"*).
+   - When using `/goal`, always set concrete completion checks and a `goal_token_budget`; monitor long runs and intervene early via `codex_steer`, `codex_interrupt`, or `codex_goal(action="pause")`.
+   - Use `enable_ask_leader=true` (so Codex escalates decisions mid-turn) or `output_schema` (when you want clean structured facts instead of verbose prose).
+
+## 2. Choose the Right Execution Mode
 
 | Mode | When to use | Desktop visibility | Special capabilities |
 | :--- | :--- | :--- | :--- |
@@ -21,7 +42,7 @@ Use the `codex-bridge` MCP tools (or `codex-bridge` CLI fallback) to dispatch, m
 
 > **Rule of thumb**: Prefer `desktop_live` whenever running 1 focused task for the human to observe; switch to `headless_rpc` when you need strict JSON output, `ask_leader` callbacks, or parallel fan-out.
 
-## 2. Select Model, Reasoning Effort, Permissions & `/goal`
+## 3. Select Model, Reasoning Effort, Permissions & `/goal`
 
 Call `codex_capabilities` once per session if you are unsure which models or profiles exist locally.
 
@@ -37,7 +58,7 @@ Call `codex_capabilities` once per session if you are unsure which models or pro
   - Pass `goal="<clear verifiable objective>"` (and optional `goal_token_budget`) in `codex_run` when Codex should iterate autonomously across turns until tests/checks pass.
   - Manage later with `codex_goal(action="get"|"pause"|"resume"|"clear")`.
 
-## 3. Standard Leader Workflow
+## 4. Standard Leader Workflow
 
 1. **Scope & correlate**: Pick a short `leader_task_id` (e.g. `feat-auth-01`) so every Codex call for the same user request stays grouped in the Leader ledger and clearly titled (`[Leader/<id>] ...`) in Codex Desktop.
 2. **Dispatch cleanly**:
@@ -50,10 +71,10 @@ Call `codex_capabilities` once per session if you are unsure which models or pro
    - Follow up on the same thread with `codex_send(thread_id=..., prompt=...)` rather than spawning duplicate threads for small revisions.
    - Review Executor output via `codex_get_result` / `codex_read_thread` and verify key diffs/tests before reporting back.
 5. **Report to the human with full traceability**:
-   - Summarize what Codex changed and verified.
+   - Summarize what Codex changed and verified in clear, jargon-free language.
    - Always include the clickable Desktop deep link (`codex://threads/<thread_id>`) and `thread_id` so the human can jump straight to the trajectory.
 
-## 4. Reference Docs (Load On Demand)
+## 5. Reference Docs (Load On Demand)
 
 - Complete tool parameter & return reference: [tools-reference.md](./references/tools-reference.md)
 - Codex Hooks & `ask_leader` bidirectional callback patterns: [hooks-and-callbacks.md](./references/hooks-and-callbacks.md)
