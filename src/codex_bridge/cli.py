@@ -49,6 +49,7 @@ def main() -> int:
     p_run.add_argument("--output-schema", default=None, help="JSON string or path to schema file.")
     p_run.add_argument("--no-open", action="store_true")
     p_run.add_argument("--no-wait", action="store_true")
+    p_run.add_argument("--trust-project", action="store_true")
     p_run.add_argument("--timeout", type=float, default=300.0)
 
     p_send = sub.add_parser("send", help="Send a follow-up prompt to an existing thread.")
@@ -128,6 +129,7 @@ def main() -> int:
                 approved_plan=approved_plan,
                 open_desktop=False if args.no_open else None,
                 wait=not args.no_wait,
+                trust_project=args.trust_project,
                 timeout_seconds=args.timeout,
             )
         )
@@ -138,7 +140,7 @@ def main() -> int:
                 prompt=args.prompt,
                 mode=args.mode,
                 collaboration_mode=args.collaboration_mode,
-                leader_approval=args.leader_approval,
+                leader_approval=True if args.leader_approval else None,
                 model=args.model,
                 effort=args.effort,
                 open_desktop=False if args.no_open else None,

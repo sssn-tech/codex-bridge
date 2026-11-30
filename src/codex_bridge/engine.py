@@ -14,6 +14,7 @@ from .config import (
     find_codex_bin,
     get_codex_home,
     get_daemon_socket_path,
+    is_project_trusted,
     open_deep_link,
     thread_deep_link,
 )
@@ -69,6 +70,54 @@ def _permissions_approval_response(params: Dict[str, Any], decision: Optional[st
     accepted = decision in ("accept", "acceptForSession") or (decision is None and success)
     return {"permissions": (params.get("permissions") or {}) if accepted else {},
             "scope": "session" if accepted and decision == "acceptForSession" else "turn"}
+
+
+_SANDBOX_TO_PERMISSION_PROFILE = {
+    "read-only": ":read-only",
+    "workspace-write": ":workspace",
+    "danger-full-access": ":danger-full-access",
+}
+
+DESKTOP_MONITOR_MIN_TIMEOUT = 3600.0
+
+
+def _sandbox_to_permission_profile(sandbox: Optional[str]) -> Optional[str]:
+    if not sandbox:
+        return None
+    if sandbox.startswith(":"):
+        return sandbox
+    return _SANDBOX_TO_PERMISSION_PROFILE.get(sandbox)
+
+
+def _check_permission_hook_trust(rpc: Any, cwd: str) -> Optional[str]:
+    """Verify the codex-bridge PermissionRequest hook is installed and trusted in Codex."""
+    try:
+        res = rpc.request("hooks/list", {"cwds": [cwd]}, timeout=8.0)
+    except Exception:
+        return None
+    found = None
+    for entry in (res or {}).get("data", []):
+        for h in entry.get("hooks", []):
+            ev = (h.get("eventName") or "").lower()
+            cmd = h.get("command") or ""
+            if ev == "permissionrequest" and "hook_bridge.py" in cmd:
+                found = h
+                break
+        if found:
+            break
+    if not found:
+        return (
+            "codex-bridge PermissionRequest hook is not configured in ~/.codex/hooks.json. "
+            "Run `python3 install.py --target codex-hooks` and trust it via `/hooks` in Codex "
+            "for leader_approval to intercept desktop_live prompts."
+        )
+    status = found.get("trustStatus")
+    if status != "trusted":
+        return (
+            f"Codex PermissionRequest hook trustStatus is '{status}' (not 'trusted'). "
+            "Desktop approvals will fall back to the Codex UI until you run `/hooks` in Codex and trust PermissionRequest."
+        )
+    return None
 
 
 class _ActiveRun:
@@ -177,6 +226,7 @@ class CodexBridgeEngine:
         collaboration_mode: Optional[str] = None,
         approved_plan: Optional[str] = None,
         leader_approval: bool = False,
+        trust_project: bool = False,
     ) -> Dict[str, Any]:
         if collaboration_mode is not None:
             _build_collaboration_mode(collaboration_mode, model, effort)
@@ -232,6 +282,7 @@ class CodexBridgeEngine:
                 collaboration_mode=collaboration_mode,
                 approved_plan=approved_plan,
                 leader_approval=leader_approval,
+                trust_project=trust_project,
                 cwd=cwd,
                 prompt=prompt,
                 goal=goal,
@@ -300,26 +351,90 @@ class CodexBridgeEngine:
         open_desktop: bool,
         wait: bool,
         timeout_seconds: float,
+        trust_project: bool = False,
     ) -> Dict[str, Any]:
         # Step 1: Ultra-fast (~0.15s) lightweight stdio app-server creates the thread,
-        # applies model/effort/sandbox/approval/title/(goal), then EXITS to release FLOCK immediately!
+        # persists settings via thread/settings/update (so Codex Desktop honors model,
+        # effort, sandbox, approvalPolicy, approvalsReviewer on open), then EXITS to release FLOCK!
         effective_goal = None
         if goal:
             effective_goal = goal if (not prompt or prompt.strip() == goal.strip()) else f"{goal}\n\nAdditional instructions:\n{prompt}"
 
+        warnings: List[str] = []
+        trusted = is_project_trusted(cwd)
+
         rpc = StdioAppServerClient(lightweight=True)
         try:
             rpc.initialize(experimental_api=True)
+            if not trusted:
+                if trust_project:
+                    try:
+                        escaped_cwd = cwd.replace("\\", "\\\\").replace('"', '\\"')
+                        rpc.request(
+                            "config/value/write",
+                            {
+                                "keyPath": f'projects."{escaped_cwd}".trust_level',
+                                "value": "trusted",
+                                "mergeStrategy": "upsert",
+                            },
+                            timeout=10.0,
+                        )
+                        trusted = True
+                    except Exception as e:
+                        warnings.append(f"Failed to auto-trust project '{cwd}': {e}")
+                elif sandbox not in ("read-only", ":read-only") or approval_policy == "never":
+                    warnings.append(
+                        f"Working directory '{cwd}' is not marked trusted in ~/.codex/config.toml; "
+                        "Codex Desktop may downgrade sandbox to read-only and force on-request approvals. "
+                        "Pass trust_project=true or trust this directory in Codex."
+                    )
+
             t_res = rpc.request("thread/start", thread_params, timeout=15.0)
             thread_obj = t_res["thread"]
             tid = thread_obj["id"]
             if approved_plan is not None:
                 rpc.request("thread/prepareApprovedPlan", {"threadId": tid, "markdown": approved_plan}, timeout=10.0)
+
+            # Persist settings into the rollout JSONL (`thread_settings_applied`) so Codex Desktop
+            # preserves them instead of falling back to ~/.codex/config.toml defaults on resume.
+            resolved_model = model or thread_obj.get("model") or (read_thread_db_metadata(tid) or {}).get("model")
+            settings_payload: Dict[str, Any] = {
+                "threadId": tid,
+                "approvalPolicy": approval_policy,
+                "approvalsReviewer": approvals_reviewer,
+            }
+            if resolved_model:
+                settings_payload["model"] = resolved_model
+            if effort:
+                settings_payload["effort"] = effort
+            perm_profile = _sandbox_to_permission_profile(sandbox)
+            if perm_profile:
+                settings_payload["permissions"] = perm_profile
             if collaboration_mode is not None:
-                rpc.request("thread/settings/update", {"threadId": tid, "collaborationMode":
-                    _build_collaboration_mode(collaboration_mode, model or thread_obj.get("model") or
-                        (read_thread_db_metadata(tid) or {}).get("model"), effort,
-                        thread_params.get("developerInstructions"))}, timeout=10.0)
+                settings_payload["collaborationMode"] = _build_collaboration_mode(
+                    collaboration_mode,
+                    resolved_model,
+                    effort,
+                    thread_params.get("developerInstructions"),
+                )
+            try:
+                rpc.request("thread/settings/update", settings_payload, timeout=10.0)
+            except Exception as e:
+                # Retry without `permissions` if an older Codex build rejects named permission profiles
+                if "permissions" in settings_payload:
+                    fallback_payload = {k: v for k, v in settings_payload.items() if k != "permissions"}
+                    try:
+                        rpc.request("thread/settings/update", fallback_payload, timeout=10.0)
+                    except Exception as e2:
+                        warnings.append(f"Failed to persist thread settings for Desktop: {e2}")
+                else:
+                    warnings.append(f"Failed to persist thread settings for Desktop: {e}")
+
+            if leader_approval:
+                hook_warn = _check_permission_hook_trust(rpc, cwd)
+                if hook_warn:
+                    warnings.append(hook_warn)
+
             rollout_path = thread_obj.get("path")
             try:
                 rpc.request("thread/name/set", {"threadId": tid, "name": title}, timeout=10.0)
@@ -343,6 +458,9 @@ class CodexBridgeEngine:
 
         start_offset = os.path.getsize(rollout_path) if (rollout_path and os.path.exists(rollout_path)) else 0
         deep_link = thread_deep_link(tid)
+        run_meta: Dict[str, Any] = {"leader_approval": leader_approval}
+        if warnings:
+            run_meta["warnings"] = warnings
         run_id = self.ledger.create_run(
             thread_id=tid,
             mode="desktop_live",
@@ -358,7 +476,7 @@ class CodexBridgeEngine:
             goal_objective=effective_goal,
             rollout_path=rollout_path,
             deep_link=deep_link,
-            meta={"leader_approval": leader_approval},
+            meta=run_meta,
         )
 
         # Step 2: Queue prompt BEFORE opening Desktop (for non-goal runs, avoiding duplicate turns!)
@@ -386,15 +504,17 @@ class CodexBridgeEngine:
                 )
             except Exception as e:
                 queue_warning = str(e)
+                warnings.append(queue_warning)
 
-        # Step 4: Spawn background read-only rollout tailer (zero lock conflict!)
+        # Step 4: Spawn background read-only rollout tailer with decoupled long watch horizon
         active = _ActiveRun(run_id=run_id, thread_id=tid, mode="desktop_live")
         with self._runs_lock:
             self._active_runs[run_id] = active
 
+        monitor_timeout = max(float(timeout_seconds), DESKTOP_MONITOR_MIN_TIMEOUT)
         t = threading.Thread(
             target=self._tail_desktop_worker,
-            args=(active, rollout_path, start_offset, timeout_seconds),
+            args=(active, rollout_path, start_offset, monitor_timeout),
             daemon=True,
         )
         t.start()
@@ -408,10 +528,14 @@ class CodexBridgeEngine:
                 "title": title,
                 "deep_link": deep_link,
                 "opened_desktop": opened,
-                "warning": queue_warning,
+                "warning": queue_warning or (warnings[0] if warnings else None),
+                "warnings": warnings,
             }
 
-        return self.wait(run_ids=[run_id], timeout_seconds=timeout_seconds)["runs"][0]
+        snap = self.wait(run_ids=[run_id], timeout_seconds=timeout_seconds)["runs"][0]
+        if warnings and not snap.get("warnings"):
+            snap["warnings"] = warnings
+        return snap
 
     def _tail_desktop_worker(
         self,
@@ -789,18 +913,24 @@ class CodexBridgeEngine:
         wait: bool = True,
         timeout_seconds: float = 300.0,
         collaboration_mode: Optional[str] = None,
-        leader_approval: bool = False,
+        leader_approval: Optional[bool] = None,
     ) -> Dict[str, Any]:
         if collaboration_mode is not None:
             _build_collaboration_mode(collaboration_mode, model, effort)
-        if leader_approval:
-            if approval_policy in (None, "never"):
-                approval_policy = "on-request"
-            approvals_reviewer = "user"
         prev = self.ledger.get_run(thread_id=thread_id)
         db_meta = read_thread_db_metadata(thread_id)
         if not prev and not db_meta:
             raise ValueError(f"Unknown thread_id: {thread_id}")
+
+        effective_leader_approval = (
+            bool(leader_approval)
+            if leader_approval is not None
+            else bool((prev or {}).get("meta", {}).get("leader_approval", False))
+        )
+        if effective_leader_approval:
+            if approval_policy in (None, "never"):
+                approval_policy = "on-request"
+            approvals_reviewer = "user"
 
         cwd = (prev or {}).get("cwd") or (db_meta or {}).get("cwd") or os.getcwd()
         rollout_path = (prev or {}).get("rollout_path") or (db_meta or {}).get("rollout_path") or find_rollout_path(thread_id)
@@ -829,11 +959,11 @@ class CodexBridgeEngine:
                 deep_link=thread_deep_link(thread_id),
                 approval_policy=approval_policy or (prev or {}).get("approval_policy"),
                 approvals_reviewer=approvals_reviewer or (prev or {}).get("approvals_reviewer"),
-                meta={**(prev or {}).get("meta", {}), "leader_approval": leader_approval},
+                meta={**(prev or {}).get("meta", {}), "leader_approval": effective_leader_approval},
             )
-            if leader_approval or collaboration_mode is not None:
+            if leader_approval is True or collaboration_mode is not None:
                 settings: Dict[str, Any] = {"threadId": thread_id}
-                if leader_approval:
+                if leader_approval is True:
                     settings.update(approvalPolicy=approval_policy, approvalsReviewer="user")
                 if collaboration_mode is not None:
                     settings["collaborationMode"] = _build_collaboration_mode(
@@ -850,9 +980,10 @@ class CodexBridgeEngine:
             active = _ActiveRun(run_id=run_id, thread_id=thread_id, mode="desktop_live")
             with self._runs_lock:
                 self._active_runs[run_id] = active
+            monitor_timeout = max(float(timeout_seconds), DESKTOP_MONITOR_MIN_TIMEOUT)
             threading.Thread(
                 target=self._tail_desktop_worker,
-                args=(active, rollout_path, start_offset, timeout_seconds),
+                args=(active, rollout_path, start_offset, monitor_timeout),
                 daemon=True,
             ).start()
             if not wait:
@@ -914,7 +1045,7 @@ class CodexBridgeEngine:
             approvals_reviewer=approvals_reviewer or (prev or {}).get("approvals_reviewer"),
             rollout_path=rollout_path,
             deep_link=thread_deep_link(thread_id),
-            meta={**(prev or {}).get("meta", {}), "leader_approval": leader_approval},
+            meta={**(prev or {}).get("meta", {}), "leader_approval": effective_leader_approval},
         )
         active = _ActiveRun(run_id=run_id, thread_id=thread_id, mode="headless_rpc")
         active.rpc = rpc
@@ -1060,15 +1191,38 @@ class CodexBridgeEngine:
             "error": row.get("error"),
             "plan": None,
         }
+        run_warnings = (row.get("meta") or {}).get("warnings")
+        if run_warnings:
+            out["warnings"] = run_warnings
 
-        if row["status"] == "waiting_for_leader":
-            cbs = [c for c in self.ledger.list_callbacks(status="pending", limit=-1) if c["run_id"] == run_id]
+        # Always surface pending callbacks directly from SQLite (even if tailer exited or MCP restarted)
+        cbs = [
+            c for c in self.ledger.list_callbacks(status="pending", limit=-1)
+            if c["run_id"] == run_id or c["thread_id"] == row["thread_id"]
+        ]
+        if cbs:
             out["pending_callbacks"] = cbs
+            out["status"] = "waiting_for_leader"
+        elif row["status"] == "waiting_for_leader":
+            out["pending_callbacks"] = []
 
         rp = row.get("rollout_path") or find_rollout_path(row["thread_id"])
         parsed = parse_rollout_summary(rp or "", max_turns=3, include_tool_outputs=False)
         out["plan"] = parsed.get("plan")
-        if row["status"] in ("completed", "aborted"):
+        if out["status"] in ("running", "timeout") and not self._find_active(run_id=run_id) and parsed.get("turns"):
+            last_turn = parsed["turns"][-1]
+            if last_turn.get("status") in ("completed", "aborted"):
+                out["status"] = last_turn["status"]
+                if last_turn.get("final_message"):
+                    out["final_message"] = last_turn["final_message"]
+                self.ledger.update_run(
+                    run_id,
+                    status=out["status"],
+                    last_message=out["final_message"],
+                    error=None if out["status"] == "completed" else last_turn.get("abort_reason"),
+                )
+
+        if out["status"] in ("completed", "aborted"):
             if rp:
                 out["turns_count"] = parsed.get("turns_count")
                 out["token_usage"] = parsed.get("token_usage")

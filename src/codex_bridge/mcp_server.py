@@ -119,6 +119,11 @@ TOOL_SPECS: List[Dict[str, Any]] = [
                     "description": "If true, wait until turn completes (or asks Leader); if false, return run_id/thread_id immediately for parallel work.",
                 },
                 "timeout_seconds": {"type": "number", "default": 300},
+                "trust_project": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "If true and cwd is not yet trusted in ~/.codex/config.toml, mark it trusted so Codex Desktop does not downgrade sandbox to read-only.",
+                },
                 "developer_instructions": {"type": "string", "description": "Optional extra developer-level constraints for the thread."},
             },
             "required": ["cwd"],
@@ -134,7 +139,7 @@ TOOL_SPECS: List[Dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "collaboration_mode": {"type": "string", "enum": ["plan", "default"]},
-                "leader_approval": {"type": "boolean", "default": False, "description": "Route approvals to the Leader in either execution mode."},
+                "leader_approval": {"type": "boolean", "description": "Route approvals to the Leader in either execution mode (omit to inherit from the thread's prior run)."},
                 "thread_id": {"type": "string", "description": "Existing Codex thread UUID."},
                 "prompt": {"type": "string", "description": "Follow-up prompt for Codex."},
                 "mode": {"type": "string", "enum": ["auto", "desktop_live", "headless_rpc"], "default": "auto"},
@@ -356,6 +361,7 @@ class MCPServer:
                 open_desktop=args.get("open_desktop"),
                 wait=bool(args.get("wait", True)),
                 timeout_seconds=float(args.get("timeout_seconds", 300)),
+                trust_project=bool(args.get("trust_project", False)),
                 developer_instructions=args.get("developer_instructions"),
             )
         if name == "codex_send":
@@ -364,7 +370,7 @@ class MCPServer:
                 prompt=args["prompt"],
                 mode=args.get("mode", "auto"),
                 collaboration_mode=args.get("collaboration_mode"),
-                leader_approval=bool(args.get("leader_approval", False)),
+                leader_approval=args.get("leader_approval"),
                 model=args.get("model"),
                 effort=args.get("effort"),
                 sandbox=args.get("sandbox"),

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -99,3 +100,36 @@ def fast_stdio_cmd(extra_config: Optional[List[str]] = None) -> List[str]:
             cmd.extend(["-c", item])
     cmd.extend(["app-server", "--stdio"])
     return cmd
+
+
+def is_project_trusted(cwd: str, config_path: Optional[Path] = None) -> bool:
+    """Return True if `cwd` (or any parent directory) has trust_level = 'trusted' in Codex config.toml."""
+    cfg = config_path or (get_codex_home() / "config.toml")
+    if not cfg.is_file():
+        return False
+    try:
+        target = Path(os.path.abspath(os.path.expanduser(cwd)))
+        text = cfg.read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        return False
+
+    current_project: Optional[Path] = None
+    header_re = re.compile(r'^\s*\[projects\."((?:[^"\\]|\\.)+)"\]\s*$')
+    any_header_re = re.compile(r"^\s*\[.+\]\s*$")
+    trust_re = re.compile(r'^\s*trust_level\s*=\s*"([^"]+)"')
+
+    for line in text.splitlines():
+        m = header_re.match(line)
+        if m:
+            raw_path = m.group(1).replace('\\"', '"').replace("\\\\", "\\")
+            current_project = Path(os.path.abspath(os.path.expanduser(raw_path)))
+            continue
+        if any_header_re.match(line):
+            current_project = None
+            continue
+        if current_project is not None:
+            tm = trust_re.match(line)
+            if tm and tm.group(1) == "trusted":
+                if target == current_project or current_project in target.parents:
+                    return True
+    return False

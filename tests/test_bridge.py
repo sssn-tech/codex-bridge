@@ -34,8 +34,10 @@ class TestBridgeCore(unittest.TestCase):
         specs = {tool["name"]: tool["inputSchema"]["properties"] for tool in TOOL_SPECS}
         for name in ("codex_run", "codex_send"):
             self.assertEqual(specs[name]["collaboration_mode"]["enum"], ["plan", "default"])
-            self.assertFalse(specs[name]["leader_approval"]["default"])
+            self.assertIn("leader_approval", specs[name])
+        self.assertFalse(specs["codex_run"]["leader_approval"]["default"])
         self.assertIn("approved_plan", specs["codex_run"])
+        self.assertIn("trust_project", specs["codex_run"])
         self.assertEqual(specs["codex_reply_callback"]["decision"]["enum"],
                          ["accept", "acceptForSession", "decline", "cancel"])
 
@@ -330,6 +332,99 @@ class TestBridgeCore(unittest.TestCase):
             evs = ledger.list_events(thread_id="thr_hook_1")
             self.assertEqual(len(evs), 1)
             self.assertEqual(evs[0]["event_type"], "Stop")
+
+    def test_is_project_trusted_and_desktop_settings_persistence_and_warnings(self) -> None:
+        from unittest import mock
+        from codex_bridge.config import is_project_trusted
+        from codex_bridge.engine import CodexBridgeEngine, DESKTOP_MONITOR_MIN_TIMEOUT
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "config.toml"
+            trusted_dir = Path(td) / "trusted_repo"
+            sub_dir = trusted_dir / "nested" / "pkg"
+            untrusted_dir = Path(td) / "untrusted_repo"
+            sub_dir.mkdir(parents=True)
+            untrusted_dir.mkdir(parents=True)
+            cfg.write_text(
+                f'[projects."{trusted_dir}"]\ntrust_level = "trusted"\n\n[projects."{untrusted_dir}"]\ntrust_level = "untrusted"\n',
+                encoding="utf-8",
+            )
+            self.assertTrue(is_project_trusted(str(trusted_dir), config_path=cfg))
+            self.assertTrue(is_project_trusted(str(sub_dir), config_path=cfg))
+            self.assertFalse(is_project_trusted(str(untrusted_dir), config_path=cfg))
+            self.assertFalse(is_project_trusted(str(Path(td) / "other"), config_path=cfg))
+
+            # Verify _start_desktop_live persists settings via thread/settings/update,
+            # warns on untrusted project + modified PermissionRequest hook, and decouples monitor timeout.
+            ledger = BridgeLedger(Path(td) / "ledger.sqlite")
+            engine = CodexBridgeEngine(ledger=ledger)
+            rpc_calls = []
+
+            class FakeRPC:
+                def __init__(self, *a, **kw):
+                    pass
+                def initialize(self, **kw):
+                    return {}
+                def request(self, method, params=None, timeout=10.0):
+                    rpc_calls.append((method, params))
+                    if method == "thread/start":
+                        return {"thread": {"id": "thr_persist_1", "model": "gpt-6.2-astra", "path": str(Path(td) / "rollout.jsonl")}}
+                    if method == "hooks/list":
+                        return {
+                            "data": [{
+                                "cwd": str(untrusted_dir),
+                                "hooks": [{
+                                    "eventName": "permissionRequest",
+                                    "command": "python3 hook_bridge.py PermissionRequest",
+                                    "trustStatus": "modified",
+                                }],
+                            }]
+                        }
+                    return {}
+                def close(self):
+                    pass
+
+            captured_monitor_timeout = []
+            def fake_tail(active, rollout_path, start_offset, timeout_seconds):
+                captured_monitor_timeout.append(timeout_seconds)
+
+            with mock.patch("codex_bridge.engine.StdioAppServerClient", FakeRPC), \
+                 mock.patch("codex_bridge.engine.is_project_trusted", return_value=False), \
+                 mock.patch("codex_bridge.engine.subprocess.run", return_value=mock.Mock(returncode=0, stdout="", stderr="")), \
+                 mock.patch("codex_bridge.engine.open_deep_link", return_value=True), \
+                 mock.patch.object(engine, "_tail_desktop_worker", side_effect=fake_tail):
+                res = engine.run(
+                    cwd=str(untrusted_dir),
+                    prompt="Do work",
+                    mode="desktop_live",
+                    model="gpt-6.2-astra",
+                    effort="high",
+                    sandbox="workspace-write",
+                    leader_approval=True,
+                    wait=False,
+                    timeout_seconds=120.0,
+                )
+
+            methods = [m for m, _ in rpc_calls]
+            self.assertIn("thread/settings/update", methods)
+            upd = next(p for m, p in rpc_calls if m == "thread/settings/update")
+            self.assertEqual(upd["model"], "gpt-6.2-astra")
+            self.assertEqual(upd["effort"], "high")
+            self.assertEqual(upd["permissions"], ":workspace")
+            self.assertEqual(upd["approvalPolicy"], "on-request")
+            self.assertEqual(upd["approvalsReviewer"], "user")
+            self.assertEqual(len(res["warnings"]), 2)
+            self.assertTrue(any("not marked trusted" in w for w in res["warnings"]))
+            self.assertTrue(any("trustStatus is 'modified'" in w for w in res["warnings"]))
+            self.assertTrue(captured_monitor_timeout and captured_monitor_timeout[0] >= DESKTOP_MONITOR_MIN_TIMEOUT)
+
+            # Verify _build_run_snapshot surfaces pending callbacks even if DB row is 'timeout'
+            rid = res["run_id"]
+            ledger.update_run(rid, status="timeout")
+            cb_id = ledger.create_callback(rid, "thr_persist_1", "PermissionRequest", {"tool_name": "Bash"})
+            snap = engine._build_run_snapshot(rid)
+            self.assertEqual(snap["status"], "waiting_for_leader")
+            self.assertEqual(snap["pending_callbacks"][0]["callback_id"], cb_id)
 
 
 if __name__ == "__main__":
