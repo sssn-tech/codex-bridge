@@ -5,7 +5,7 @@ All 15 tools exposed by `codex-bridge-mcp`:
 | Tool | Purpose | Key Parameters |
 | :--- | :--- | :--- |
 | `codex_capabilities` | Inspect local models, reasoning efforts, permission profiles, and hooks | `cwd?`, `include_hidden_models?` |
-| `codex_run` | Start a new Codex thread & task | `cwd`, `prompt?`, `mode` (`desktop_live`\|`headless_rpc`), `model?`, `effort?`, `sandbox?`, `permissions?`, `approval_policy?`, `approvals_reviewer?`, `goal?`, `goal_token_budget?`, `title?`, `leader_task_id?`, `output_schema?`, `enable_ask_leader?`, `open_desktop?`, `wait?`, `timeout_seconds?` |
+| `codex_run` | Start a new Codex thread & task | `cwd`, `prompt?`, `mode` (`desktop_live`\|`headless_rpc`), `model?`, `effort?`, `sandbox?`, `permissions?`, `approval_policy?`, `approvals_reviewer?`, `trust_project?` (default `true`), `collaboration_mode?`, `approved_plan?`, `leader_approval?`, `goal?`, `goal_token_budget?`, `title?`, `leader_task_id?`, `output_schema?`, `enable_ask_leader?`, `open_desktop?`, `wait?`, `timeout_seconds?` |
 | `codex_send` | Continue an existing thread | `thread_id`, `prompt`, `mode` (`auto`\|`desktop_live`\|`headless_rpc`), `model?`, `effort?`, `sandbox?`, `approval_policy?`, `output_schema?`, `open_desktop?`, `wait?` |
 | `codex_goal` | Manage `/goal` state on a thread | `thread_id`, `action` (`get`\|`set`\|`pause`\|`resume`\|`clear`), `objective?`, `token_budget?`, `open_desktop?` |
 | `codex_steer` | Steer an active `headless_rpc` turn mid-flight | `message`, `run_id?`, `thread_id?` |

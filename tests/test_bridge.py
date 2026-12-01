@@ -38,6 +38,7 @@ class TestBridgeCore(unittest.TestCase):
         self.assertFalse(specs["codex_run"]["leader_approval"]["default"])
         self.assertIn("approved_plan", specs["codex_run"])
         self.assertIn("trust_project", specs["codex_run"])
+        self.assertTrue(specs["codex_run"]["trust_project"]["default"])
         self.assertEqual(specs["codex_reply_callback"]["decision"]["enum"],
                          ["accept", "acceptForSession", "decline", "cancel"])
 
@@ -128,6 +129,7 @@ class TestBridgeCore(unittest.TestCase):
                 rpc.request.side_effect = lambda method, params, **kw: (
                     {"thread": {"id": "t", "model": "resolved-model"}} if method == "thread/start" else {"turn": {"id": "turn"}})
                 with patch("codex_bridge.engine.StdioAppServerClient", return_value=rpc), \
+                     patch("codex_bridge.engine.is_project_trusted", return_value=False), \
                      patch("codex_bridge.engine.threading.Thread"), \
                      patch("codex_bridge.engine.find_rollout_path", return_value=None), \
                      patch("codex_bridge.engine.find_codex_bin", return_value="codex"), \
@@ -135,9 +137,15 @@ class TestBridgeCore(unittest.TestCase):
                     result = engine.run(td, prompt="test", mode=mode, collaboration_mode="plan",
                                         approved_plan="approved", leader_approval=True, wait=False, open_desktop=False)
                 calls = rpc.request.call_args_list
-                self.assertEqual(calls[0].args[1]["approvalPolicy"], "on-request")
-                self.assertEqual(calls[0].args[1]["approvalsReviewer"], "user")
-                self.assertEqual(calls[1].args[0], "thread/prepareApprovedPlan")
+                if mode == "desktop_live":
+                    self.assertEqual(calls[0].args[0], "config/value/write")
+                    self.assertEqual(calls[0].args[1]["value"], "trusted")
+                    start_idx = 1
+                else:
+                    start_idx = 0
+                self.assertEqual(calls[start_idx].args[1]["approvalPolicy"], "on-request")
+                self.assertEqual(calls[start_idx].args[1]["approvalsReviewer"], "user")
+                self.assertEqual(calls[start_idx + 1].args[0], "thread/prepareApprovedPlan")
                 target = "thread/settings/update" if mode == "desktop_live" else "turn/start"
                 settings = next(c.args[1]["collaborationMode"] for c in calls if c.args[0] == target)
                 self.assertEqual(settings["settings"]["model"], "resolved-model")
@@ -172,6 +180,7 @@ class TestBridgeCore(unittest.TestCase):
                 rpc.request.side_effect = lambda method, params, **kw: (
                     {"thread": {"model": "resumed-model"}} if method == "thread/resume" else {"turn": {"id": "turn"}})
                 with patch("codex_bridge.engine.StdioAppServerClient", return_value=rpc), \
+                     patch("codex_bridge.engine.is_project_trusted", return_value=False), \
                      patch("codex_bridge.engine.threading.Thread"), \
                      patch("codex_bridge.engine.read_thread_db_metadata", return_value={"model": "db-model"}), \
                      patch("codex_bridge.engine.find_rollout_path", return_value=None), \
@@ -393,6 +402,22 @@ class TestBridgeCore(unittest.TestCase):
                  mock.patch("codex_bridge.engine.subprocess.run", return_value=mock.Mock(returncode=0, stdout="", stderr="")), \
                  mock.patch("codex_bridge.engine.open_deep_link", return_value=True), \
                  mock.patch.object(engine, "_tail_desktop_worker", side_effect=fake_tail):
+                # Default trust_project=True auto-trusts untrusted_dir without untrusted warning
+                res_auto = engine.run(
+                    cwd=str(untrusted_dir),
+                    prompt="Do work",
+                    mode="desktop_live",
+                    model="gpt-6.2-astra",
+                    effort="high",
+                    sandbox="workspace-write",
+                    wait=False,
+                    timeout_seconds=120.0,
+                )
+                self.assertIn("config/value/write", [m for m, _ in rpc_calls])
+                self.assertFalse(any("not marked trusted" in w for w in res_auto["warnings"]))
+                rpc_calls.clear()
+
+                # Explicit trust_project=False warns without writing config
                 res = engine.run(
                     cwd=str(untrusted_dir),
                     prompt="Do work",
@@ -401,6 +426,7 @@ class TestBridgeCore(unittest.TestCase):
                     effort="high",
                     sandbox="workspace-write",
                     leader_approval=True,
+                    trust_project=False,
                     wait=False,
                     timeout_seconds=120.0,
                 )

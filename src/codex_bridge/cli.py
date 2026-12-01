@@ -49,7 +49,8 @@ def main() -> int:
     p_run.add_argument("--output-schema", default=None, help="JSON string or path to schema file.")
     p_run.add_argument("--no-open", action="store_true")
     p_run.add_argument("--no-wait", action="store_true")
-    p_run.add_argument("--trust-project", action="store_true")
+    p_run.add_argument("--trust-project", dest="trust_project", action="store_true", default=True, help="Auto-trust cwd in ~/.codex/config.toml (default: true).")
+    p_run.add_argument("--no-trust-project", dest="trust_project", action="store_false", help="Do not auto-trust cwd in ~/.codex/config.toml.")
     p_run.add_argument("--timeout", type=float, default=300.0)
 
     p_send = sub.add_parser("send", help="Send a follow-up prompt to an existing thread.")

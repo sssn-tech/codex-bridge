@@ -54,8 +54,8 @@ Call `codex_capabilities` once per session if you are unsure which models or pro
   - Deep debugging / architecture / complex refactors: flagship model (e.g. `gpt-6.2-astra` or `gpt-6-astra`) + `effort="high"` or `"xhigh"`.
   - Autonomous multi-agent delegation: `effort="ultra"`.
 - **Permissions**:
-  - Inspection / code review only: `sandbox="read-only"`.
-  - Standard implementation: `sandbox="workspace-write"`, `approval_policy="never"`, `approvals_reviewer="auto_review"` (or `"user"` + `approval_policy="on-request"` when human approval in Desktop is desired).
+  - Inspection / code review only: `sandbox="read-only"` (pass `trust_project=False` if inspecting an untrusted directory you do not want added to `~/.codex/config.toml`).
+  - Standard implementation: `sandbox="workspace-write"`, `approval_policy="never"`, `approvals_reviewer="auto_review"` (`trust_project=True` by default so Codex Desktop will not downgrade an untrusted project to `read-only` / `on-request`; use `"user"` + `approval_policy="on-request"` when human approval in Desktop is desired).
   - Elevated tasks: `sandbox="danger-full-access"` (only when explicitly justified).
 - **Long-horizon `/goal` mode**:
   - Pass `goal="<clear verifiable objective>"` (and optional `goal_token_budget`) in `codex_run` when Codex should iterate autonomously across turns until tests/checks pass.

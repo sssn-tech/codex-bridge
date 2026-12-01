@@ -226,7 +226,7 @@ class CodexBridgeEngine:
         collaboration_mode: Optional[str] = None,
         approved_plan: Optional[str] = None,
         leader_approval: bool = False,
-        trust_project: bool = False,
+        trust_project: bool = True,
     ) -> Dict[str, Any]:
         if collaboration_mode is not None:
             _build_collaboration_mode(collaboration_mode, model, effort)
@@ -351,7 +351,7 @@ class CodexBridgeEngine:
         open_desktop: bool,
         wait: bool,
         timeout_seconds: float,
-        trust_project: bool = False,
+        trust_project: bool = True,
     ) -> Dict[str, Any]:
         # Step 1: Ultra-fast (~0.15s) lightweight stdio app-server creates the thread,
         # persists settings via thread/settings/update (so Codex Desktop honors model,

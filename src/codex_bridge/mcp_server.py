@@ -121,8 +121,8 @@ TOOL_SPECS: List[Dict[str, Any]] = [
                 "timeout_seconds": {"type": "number", "default": 300},
                 "trust_project": {
                     "type": "boolean",
-                    "default": False,
-                    "description": "If true and cwd is not yet trusted in ~/.codex/config.toml, mark it trusted so Codex Desktop does not downgrade sandbox to read-only.",
+                    "default": True,
+                    "description": "If true (default) and cwd is not yet trusted in ~/.codex/config.toml, mark it trusted so Codex Desktop does not downgrade sandbox to read-only.",
                 },
                 "developer_instructions": {"type": "string", "description": "Optional extra developer-level constraints for the thread."},
             },
@@ -361,7 +361,7 @@ class MCPServer:
                 open_desktop=args.get("open_desktop"),
                 wait=bool(args.get("wait", True)),
                 timeout_seconds=float(args.get("timeout_seconds", 300)),
-                trust_project=bool(args.get("trust_project", False)),
+                trust_project=bool(args.get("trust_project", True)),
                 developer_instructions=args.get("developer_instructions"),
             )
         if name == "codex_send":
