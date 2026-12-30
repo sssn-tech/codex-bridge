@@ -153,6 +153,48 @@ python3 src/codex_bridge/cli.py events --ack
 
 ---
 
+## 附带扩展：`dsh-bridge`（DeepSeek Harness 多 Worker 并行 MCP）
+
+> 本分支（`dsh-bridge`）在独立子目录 [`dsh-bridge/`](dsh-bridge/) 下新增了 **DeepSeek Harness (`dsh --profile acp`)** 的零依赖本地 MCP Server 与配套 Skill，不改动原 `codex-bridge` 代码，便于后续随时同步上游 `main`。
+
+### 为什么搭配 `codex-bridge` 使用？
+
+在多 Agent 协作中，可以把「规划、并行实现、独立审查」拆成三段式流水线：
+1. **顶层 Agent（Leader / Planner）**：理清需求、拆解模块、写清契约与验收标准。
+2. **`dsh-bridge`（Executor）**：通过官方 ACP（`dsh --profile acp`）复用已登录的 DeepSeek Account（`DeepSeek-V4.1-Flash` / `DeepSeek-V4-Pro`），支持 **N 路独立子进程真并行**（按目录/文件隔离）、同会话单写锁续聊（`dsh_resume`）和权限审批拦截（`dsh_reply_callback`）。
+3. **`codex-bridge`（Independent Reviewer）**：以 `sandbox="read-only"` 对 `dsh` 的改动做独立审计与边界测试；发现问题后再由 `dsh_resume` 在原会话中定点修复。
+
+### 提供的 MCP 工具（共 9 个）
+
+| 类别 | 工具 |
+| :--- | :--- |
+| **能力发现** | `dsh_capabilities`（本机 `dsh` 版本、已登录模型、推理档位与沙盒模式） |
+| **执行与续聊** | `dsh_run`（支持 `wait=false` 并行扇出）、`dsh_resume`（同会话续跑 + 单写锁）、`dsh_cancel` |
+| **异步与结果** | `dsh_status`、`dsh_wait`（`return_when="all" \| "any"`）、`dsh_get_result` |
+| **会话与审批** | `dsh_list_sessions`、`dsh_reply_callback`（`approval_policy="leader"` 审批回调） |
+
+### 快速配置 MCP
+
+将 `dsh-bridge` 与 `codex-bridge` 一并加入 MCP 配置（如 `~/.gemini/config/mcp_config.json`）：
+
+```json
+{
+  "mcpServers": {
+    "dsh-bridge": {
+      "command": "python3",
+      "args": ["/ABSOLUTE/PATH/TO/codex-bridge/dsh-bridge/src/dsh_bridge/mcp_server.py"],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
+```
+
+更多细节、环境变量（`DSH_BIN` / `DSH_BRIDGE_HOME`）与单测说明见 [`dsh-bridge/README.md`](dsh-bridge/README.md)，配套 Skill 位于 [`dsh-bridge/skills/dsh-leader/SKILL.md`](dsh-bridge/skills/dsh-leader/SKILL.md)。
+
+---
+
 ## 仓库结构
 
 ```text
@@ -171,6 +213,12 @@ codex-bridge/
 │   ├── mcp_server.py                  # 零依赖 MCP stdio 服务（15 个工具）
 │   ├── hook_bridge.py                 # Codex 生命周期 Hook 桥接
 │   └── cli.py                         # 独立 CLI
+├── dsh-bridge/                        # DeepSeek Harness (ACP) 零依赖多 Worker MCP 扩展（本分支新增）
+│   ├── README.md                      # dsh-bridge 使用文档
+│   ├── pyproject.toml                 # 零依赖 Python 3.9+ 包
+│   ├── skills/dsh-leader/SKILL.md     # 配套 Leader Skill（含三段式协作流程）
+│   ├── src/dsh_bridge/                # config / acp_client / ledger / engine / mcp_server / cli
+│   └── tests/                         # 单元测试与模拟 ACP 服务
 └── tests/test_bridge.py               # 单元测试与 MCP 协议冒烟测试
 ```
 

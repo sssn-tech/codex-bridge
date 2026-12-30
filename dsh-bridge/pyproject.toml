@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dsh-bridge"
+version = "0.1.0"
+description = "Zero-dependency local MCP Server & multi-worker parallel orchestrator for DeepSeek Harness (ACP)"
+requires-python = ">=3.9"
+
+[project.scripts]
+dsh-bridge-mcp = "dsh_bridge.mcp_server:main"
+dsh-bridge = "dsh_bridge.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

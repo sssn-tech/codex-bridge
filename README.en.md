@@ -153,6 +153,48 @@ python3 src/codex_bridge/cli.py events --ack
 
 ---
 
+## Companion Extension: `dsh-bridge` (DeepSeek Harness Parallel MCP)
+
+> This branch (`dsh-bridge`) adds a self-contained, zero-dependency local MCP server and companion Skill for **DeepSeek Harness (`dsh --profile acp`)** under [`dsh-bridge/`](dsh-bridge/), leaving the original `codex-bridge` files untouched for clean upstream syncing.
+
+### Tri-Agent Workflow (`Leader → dsh-bridge → codex-bridge`)
+
+Pair `dsh-bridge` with `codex-bridge` to split planning, parallel execution, and independent verification:
+1. **Leader Agent (Planner)**: Defines requirements, contracts, file ownership boundaries, and acceptance commands.
+2. **`dsh-bridge` (Parallel Executor)**: Runs isolated `dsh --profile acp` worker subprocesses using your logged-in DeepSeek Account (`DeepSeek-V4.1-Flash` / `DeepSeek-V4-Pro`), with true N-way parallelism, per-session single-writer locking (`dsh_resume`), SQLite persistence, and mid-turn permission callbacks (`dsh_reply_callback`).
+3. **`codex-bridge` (Independent Reviewer)**: Audits `dsh`'s changes in strict `sandbox="read-only"` mode; any P0/P1 findings are routed back to the original `dsh` session via `dsh_resume`.
+
+### Exposed MCP Tools (9 Tools)
+
+| Category | Tools |
+| :--- | :--- |
+| **Discovery** | `dsh_capabilities` (local `dsh` version, account models, reasoning efforts, sandbox modes) |
+| **Execution & Resume** | `dsh_run` (sync or async `wait=false` parallel fan-out), `dsh_resume` (single-writer locked), `dsh_cancel` |
+| **Async & Results** | `dsh_status`, `dsh_wait` (`return_when="all" \| "any"`), `dsh_get_result` |
+| **Sessions & Approvals** | `dsh_list_sessions`, `dsh_reply_callback` (for `approval_policy="leader"`) |
+
+### Quick MCP Setup
+
+Add `dsh-bridge` alongside `codex-bridge` in your MCP configuration (e.g., `~/.gemini/config/mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "dsh-bridge": {
+      "command": "python3",
+      "args": ["/ABSOLUTE/PATH/TO/codex-bridge/dsh-bridge/src/dsh_bridge/mcp_server.py"],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
+```
+
+See [`dsh-bridge/README.md`](dsh-bridge/README.md) for environment variables (`DSH_BIN`, `DSH_BRIDGE_HOME`) and details, and [`dsh-bridge/skills/dsh-leader/SKILL.md`](dsh-bridge/skills/dsh-leader/SKILL.md) for the companion Skill.
+
+---
+
 ## Repository Structure
 
 ```text
@@ -171,6 +213,12 @@ codex-bridge/
 │   ├── mcp_server.py                  # Zero-dependency MCP stdio server (15 tools)
 │   ├── hook_bridge.py                 # Codex lifecycle Hook bridge
 │   └── cli.py                         # Standalone CLI
+├── dsh-bridge/                        # Zero-dependency DeepSeek Harness (ACP) parallel MCP extension (added on this branch)
+│   ├── README.md                      # dsh-bridge documentation
+│   ├── pyproject.toml                 # Zero-dependency Python 3.9+ package
+│   ├── skills/dsh-leader/SKILL.md     # Companion Leader Skill & tri-agent pipeline guide
+│   ├── src/dsh_bridge/                # config / acp_client / ledger / engine / mcp_server / cli
+│   └── tests/                         # Unit tests & fake ACP server
 └── tests/test_bridge.py               # Unit & MCP protocol smoke tests
 ```
 
